@@ -10,6 +10,7 @@
             overflow: hidden;
             background-color: #000;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
         }
         #canvas-container {
             width: 100vw;
@@ -27,7 +28,49 @@
             color: white;
             pointer-events: none; /* Let clicks pass through */
         }
-        /* Buttons for interaction */
+
+        /* Warning Toast for Local File Security Policy */
+        #warning-toast {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-150px);
+            background: rgba(255, 120, 120, 0.15);
+            border: 1px solid rgba(255, 100, 100, 0.4);
+            color: #ffd2d2;
+            padding: 12px 24px;
+            border-radius: 30px;
+            font-size: 0.85rem;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            transition: transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            pointer-events: auto;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            max-width: 90%;
+            text-align: center;
+        }
+        #warning-toast.show {
+            transform: translateX(-50%) translateY(0);
+        }
+        #warning-toast button {
+            background: rgba(255, 255, 255, 0.2);
+            border: none;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 15px;
+            cursor: pointer;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+        #warning-toast button:hover {
+            background: rgba(255, 255, 255, 0.4);
+        }
+
         .button-container {
             position: absolute;
             bottom: 30px;
@@ -61,7 +104,7 @@
             background: rgba(255, 255, 255, 0.3);
             border-color: white;
         }
-        
+
         h1 {
             margin: 0;
             font-weight: 300;
@@ -86,7 +129,7 @@
             z-index: 10;
             pointer-events: none;
         }
-        
+
         #drop-zone-msg {
             position: absolute;
             top: 50%;
@@ -115,6 +158,12 @@
         <p>Galaxy, Face & Image Morph</p>
     </div>
 
+    <!-- Security fallback banner -->
+    <div id="warning-toast">
+        <span>⚠️ Browser Local File security blocked photo colors. Displaying beautiful fallback colors!</span>
+        <button onclick="dismissToast()">Dismiss</button>
+    </div>
+
     <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
@@ -135,7 +184,7 @@
     <script>
         // Main Configuration
         const config = {
-            particleCount: 150000, // Increased from 50000 for much denser images
+            particleCount: 150000,
             galaxySize: 50,
             arms: 3,
             spin: 1,
@@ -148,19 +197,19 @@
         let isDragging = false;
         let previousMousePosition = { x: 0, y: 0 };
         let rotationSpeed = { x: 0, y: 0 };
-        
+
         // Coordinates storage
         let positionsGalaxy = [];
         let positionsFace = [];
         let positionsImage = []; // Dynamic
         let currentPositions = [];
-        
+
         // Color storage for morphing
         let colorsGalaxy = [];
         let colorsImage = [];
-        
+
         // Animation state
-        let currentShape = 'galaxy'; 
+        let currentShape = 'galaxy';
         let imageLoaded = false;
 
         // Initialize the scene
@@ -175,8 +224,9 @@
             camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
             camera.position.set(0, 0, 40);
 
-            // 3. Renderer Setup
-            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            // 3. Renderer Setup (Set alpha: false to prevent background bleeding)
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            renderer.setClearColor(0x000000, 1.0); // Opaque black background
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
             container.appendChild(renderer.domElement);
@@ -184,7 +234,7 @@
             // 4. Generate Shapes
             calculateGalaxyPositions();
             calculateFacePositions();
-            
+
             // Default placeholder image grid
             const dim = Math.floor(Math.sqrt(config.particleCount));
             calculatePlanePositions(dim, dim, 1);
@@ -197,7 +247,7 @@
 
             // 6. Event Listeners
             window.addEventListener('resize', onWindowResize, false);
-            
+
             // Mouse/Touch
             document.addEventListener('mousedown', onMouseDown, false);
             document.addEventListener('mouseup', onMouseUp, false);
@@ -216,8 +266,7 @@
         function calculateGalaxyPositions() {
             positionsGalaxy = new Float32Array(config.particleCount * 3);
             colorsGalaxy = new Float32Array(config.particleCount * 3);
-            
-            // Helper for random color generation
+
             const tempColor = new THREE.Color();
 
             for (let i = 0; i < config.particleCount; i++) {
@@ -231,20 +280,37 @@
                 const randomZ = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
 
                 positionsGalaxy[i3] = Math.cos(branchAngle + spinAngle) * radius + randomX;
-                positionsGalaxy[i3 + 1] = randomY * (1 - radius/config.galaxySize) * 5; 
+                positionsGalaxy[i3 + 1] = randomY * (1 - radius/config.galaxySize) * 3;
                 positionsGalaxy[i3 + 2] = Math.sin(branchAngle + spinAngle) * radius + randomZ;
 
-                // Mixed Colors Generation
-                // We pick a random hue, high saturation, and variable lightness
-                const hue = Math.random(); 
-                const saturation = 0.8;
-                const lightness = 0.5 + Math.random() * 0.4; // Keep it bright
-                
-                tempColor.setHSL(hue, saturation, lightness);
+                const normalizedRadius = radius / config.galaxySize;
+                let r, g, b;
 
-                colorsGalaxy[i3] = tempColor.r;
-                colorsGalaxy[i3 + 1] = tempColor.g;
-                colorsGalaxy[i3 + 2] = tempColor.b;
+                // Threshold for a realistic warm stellar core (20% of galaxy size)
+                if (normalizedRadius < 0.20) {
+                    const t = normalizedRadius / 0.20;
+
+                    // Generate a highly vibrant random target color for transition to arms
+                    tempColor.setHSL(Math.random(), 1.0, 0.65);
+
+                    // Core: Smooth transition from hot white-gold center to a deep glowing gold-orange
+                    const coreR = 1.0;
+                    const coreG = 0.90 - t * 0.30;
+                    const coreB = 0.70 - t * 0.55;
+
+                    r = coreR + (tempColor.r - coreR) * t;
+                    g = coreG + (tempColor.g - coreG) * t;
+                    b = coreB + (tempColor.b - coreB) * t;
+                } else {
+                    tempColor.setHSL(Math.random(), 1.0, 0.65);
+                    r = tempColor.r;
+                    g = tempColor.g;
+                    b = tempColor.b;
+                }
+
+                colorsGalaxy[i3] = r;
+                colorsGalaxy[i3 + 1] = g;
+                colorsGalaxy[i3 + 2] = b;
             }
         }
 
@@ -255,7 +321,7 @@
             for (let i = 0; i < config.particleCount; i++) {
                 const i3 = i * 3;
                 let x, y, z;
-                
+
                 const rand = Math.random();
 
                 if (rand < 0.08) { // Left Eye
@@ -263,7 +329,7 @@
                     const theta = Math.random() * Math.PI * 2;
                     x = -4 + r * Math.cos(theta);
                     y = 3 + r * Math.sin(theta);
-                    z = 8 + Math.random(); 
+                    z = 8 + Math.random();
                 } else if (rand < 0.16) { // Right Eye
                     const r = Math.random() * 2;
                     const theta = Math.random() * Math.PI * 2;
@@ -271,11 +337,11 @@
                     y = 3 + r * Math.sin(theta);
                     z = 8 + Math.random();
                 } else if (rand < 0.25) { // Mouth
-                    const t = Math.random(); 
-                    const angle = Math.PI + (t * Math.PI); 
+                    const t = Math.random();
+                    const angle = Math.PI + (t * Math.PI);
                     const r = 6;
                     x = Math.cos(angle) * r;
-                    y = Math.sin(angle) * r * 0.6 - 2; 
+                    y = Math.sin(angle) * r * 0.6 - 2;
                     z = 8 + Math.random();
                 } else { // Head
                     const u = Math.random();
@@ -295,24 +361,21 @@
 
         function calculatePlanePositions(cols, rows, aspectRatio) {
             positionsImage = new Float32Array(config.particleCount * 3);
-            
-            // Adaptive sizing: fit within a 40-unit box, preserving aspect ratio
+
             let width, height;
             const maxSize = 40;
-            
+
             if (aspectRatio >= 1) {
-                // Landscape
                 width = maxSize;
                 height = maxSize / aspectRatio;
             } else {
-                // Portrait
                 width = maxSize * aspectRatio;
                 height = maxSize;
             }
 
             for (let i = 0; i < config.particleCount; i++) {
                 const i3 = i * 3;
-                
+
                 if (i < cols * rows) {
                     const col = i % cols;
                     const row = Math.floor(i / cols);
@@ -320,15 +383,34 @@
                     const u = col / (cols - 1 || 1);
                     const v = row / (rows - 1 || 1);
 
-                    // Center the plane
                     positionsImage[i3] = (u - 0.5) * width;
-                    positionsImage[i3 + 1] = (0.5 - v) * height; // Invert Y
+                    positionsImage[i3 + 1] = (0.5 - v) * height;
                     positionsImage[i3 + 2] = 0;
                 } else {
-                    // Hide unused particles
                     positionsImage[i3] = 0;
                     positionsImage[i3 + 1] = 0;
-                    positionsImage[i3 + 2] = -5000; // Far behind
+                    positionsImage[i3 + 2] = -5000;
+                }
+            }
+        }
+
+        function generateProceduralColors(cols, rows) {
+            colorsImage = new Float32Array(config.particleCount * 3);
+            for(let i=0; i<config.particleCount; i++) {
+                const i3 = i * 3;
+                if (i < cols * rows) {
+                    const col = i % cols;
+                    const row = Math.floor(i / cols);
+                    const u = col / cols;
+                    const v = row / rows;
+
+                    colorsImage[i3] = 0.5 + 0.5 * Math.sin(u * Math.PI * 2.0);
+                    colorsImage[i3+1] = 0.3 + 0.4 * Math.cos(v * Math.PI * 3.0);
+                    colorsImage[i3+2] = 0.85 + 0.15 * Math.sin((u + v) * Math.PI);
+                } else {
+                    colorsImage[i3] = 0;
+                    colorsImage[i3+1] = 0;
+                    colorsImage[i3+2] = 0;
                 }
             }
         }
@@ -336,7 +418,6 @@
         function createParticles() {
             geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.BufferAttribute(currentPositions, 3));
-            // Start with Galaxy colors
             geometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(colorsGalaxy), 3));
 
             const scales = new Float32Array(config.particleCount);
@@ -354,7 +435,7 @@
                         vColor = color;
                         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
                         gl_Position = projectionMatrix * mvPosition;
-                        gl_PointSize = (10.0 * aScale) * (15.0 / -mvPosition.z);
+                        gl_PointSize = (13.0 * aScale) * (15.0 / -mvPosition.z);
                     }
                 `,
                 fragmentShader: `
@@ -364,7 +445,7 @@
                         if (r > 0.5) discard;
                         float strength = 1.0 - (r * 2.0);
                         strength = pow(strength, 1.5);
-                        gl_FragColor = vec4(vColor, strength);
+                        gl_FragColor = vec4(vColor, strength * 0.75);
                     }
                 `
             });
@@ -373,7 +454,6 @@
             scene.add(points);
         }
 
-        // --- Drag and Drop Logic ---
         function setupDragDrop() {
             const dropZone = document.body;
             const msg = document.getElementById('drop-zone-msg');
@@ -416,48 +496,60 @@
                 const img = new Image();
                 img.onload = () => {
                     const ratio = img.width / img.height;
-                    
+
                     let rows = Math.floor(Math.sqrt(config.particleCount / ratio));
                     let cols = Math.floor(rows * ratio);
-                    
+
                     if (rows * cols > config.particleCount) {
                         rows = Math.floor(config.particleCount / cols);
                     }
                     if (rows < 1) rows = 1;
                     if (cols < 1) cols = 1;
 
-                    // 1. Calculate Spatial Positions
                     calculatePlanePositions(cols, rows, ratio);
 
-                    // 2. Extract Colors
                     const canvas = document.createElement('canvas');
                     const ctx = canvas.getContext('2d');
                     canvas.width = cols;
                     canvas.height = rows;
-                    
+
                     ctx.drawImage(img, 0, 0, cols, rows);
-                    const imageData = ctx.getImageData(0, 0, cols, rows);
-                    const data = imageData.data;
 
-                    colorsImage = new Float32Array(config.particleCount * 3);
-                    // Adjusted brightness: Reduced from 1.8 to 1.0 to prevent washout
-                    const brightnessBoost = 1.0;
+                    try {
+                        const imageData = ctx.getImageData(0, 0, cols, rows);
+                        const data = imageData.data;
 
-                    for(let i=0; i<config.particleCount; i++) {
-                        let r = 0, g = 0, b = 0;
-                        
-                        if (i < cols * rows) {
-                            const i4 = i * 4;
-                            if (i4 < data.length) {
-                                r = data[i4];
-                                g = data[i4+1];
-                                b = data[i4+2];
+                        colorsImage = new Float32Array(config.particleCount * 3);
+                        const brightnessBoost = 1.1;
+
+                        for(let i=0; i<config.particleCount; i++) {
+                            let r = 0, g = 0, b = 0;
+
+                            if (i < cols * rows) {
+                                const i4 = i * 4;
+                                if (i4 < data.length) {
+                                    r = data[i4] / 255;
+                                    g = data[i4+1] / 255;
+                                    b = data[i4+2] / 255;
+                                }
                             }
-                        }
 
-                        colorsImage[i*3] = Math.min(1.0, (r / 255) * brightnessBoost);
-                        colorsImage[i*3+1] = Math.min(1.0, (g / 255) * brightnessBoost);
-                        colorsImage[i*3+2] = Math.min(1.0, (b / 255) * brightnessBoost);
+                            // Calculate luminance to apply an aggressive falloff curves on dark gray/shadow colors.
+                            // This stops background pixels from adding up across 150k particles to form a gray foggy haze.
+                            const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                            let contrastFactor = 1.0;
+                            if (luminance < 0.25) {
+                                contrastFactor = Math.pow(luminance / 0.25, 2.5); // Steep exponential shadow dampening
+                            }
+
+                            colorsImage[i*3] = Math.min(1.0, r * contrastFactor * brightnessBoost);
+                            colorsImage[i*3+1] = Math.min(1.0, g * contrastFactor * brightnessBoost);
+                            colorsImage[i*3+2] = Math.min(1.0, b * contrastFactor * brightnessBoost);
+                        }
+                    } catch (securityError) {
+                        console.warn("CORS Security constraint active on local file:// origin. Using dynamic fallback colors.");
+                        generateProceduralColors(cols, rows);
+                        showToast();
                     }
 
                     imageLoaded = true;
@@ -469,12 +561,20 @@
             reader.readAsDataURL(file);
         }
 
+        function showToast() {
+            document.getElementById('warning-toast').classList.add('show');
+        }
+
+        window.dismissToast = function() {
+            document.getElementById('warning-toast').classList.remove('show');
+        };
+
         window.morphTo = function(shape) {
-            if (shape === currentShape && shape !== 'image') return; // Allow re-morphing image if updated
+            if (shape === currentShape && shape !== 'image') return;
             currentShape = shape;
 
             let targetPositions;
-            let targetColors = colorsGalaxy; // Default colors
+            let targetColors = colorsGalaxy;
 
             if (shape === 'face') {
                 targetPositions = positionsFace;
@@ -486,7 +586,6 @@
                 targetPositions = positionsGalaxy;
             }
 
-            // TWEEN POSITIONS
             const animData = { t: 0 };
             const startPositions = Float32Array.from(geometry.attributes.position.array);
             const startColors = Float32Array.from(geometry.attributes.color.array);
@@ -497,12 +596,9 @@
                 .onUpdate(() => {
                     const posAttr = geometry.attributes.position;
                     const colAttr = geometry.attributes.color;
-                    
+
                     for (let i = 0; i < config.particleCount * 3; i++) {
-                        // Interpolate Positions
                         posAttr.array[i] = startPositions[i] + (targetPositions[i] - startPositions[i]) * animData.t;
-                        
-                        // Interpolate Colors
                         colAttr.array[i] = startColors[i] + (targetColors[i] - startColors[i]) * animData.t;
                     }
                     posAttr.needsUpdate = true;
@@ -515,27 +611,24 @@
             requestAnimationFrame(animate);
             TWEEN.update();
 
-            // Auto-rotation (gentle for image/face)
             if (!isDragging) {
                 if (currentShape === 'galaxy') {
                      points.rotation.y += 0.001;
                 } else {
-                     // Very slow rock for face/image to show 3D nature
                      const time = Date.now() * 0.0005;
-                     points.rotation.y = Math.sin(time) * 0.1;
+                     points.rotation.y = Math.sin(time) * 0.15;
                 }
             } else {
                 points.rotation.y += rotationSpeed.x;
                 points.rotation.x += rotationSpeed.y;
             }
-            
+
             rotationSpeed.x *= 0.95;
             rotationSpeed.y *= 0.95;
 
             renderer.render(scene, camera);
         }
 
-        // --- Interaction Boilerplate ---
         function onWindowResize() {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
