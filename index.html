@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive 3D Galaxy</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 10;
+            color: white;
+            pointer-events: none; /* Let clicks pass through */
+        }
+        /* Buttons for interaction */
+        .button-container {
+            position: absolute;
+            bottom: 30px;
+            right: 30px;
+            z-index: 20;
+            display: flex;
+            gap: 10px;
+            flex-direction: column;
+            align-items: flex-end;
+        }
+        .btn-group {
+            display: flex;
+            gap: 10px;
+        }
+        button {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 20px;
+            cursor: pointer;
+            backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+            font-family: inherit;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-size: 0.8rem;
+            pointer-events: auto;
+        }
+        button:hover {
+            background: rgba(255, 255, 255, 0.3);
+            border-color: white;
+        }
+        
+        h1 {
+            margin: 0;
+            font-weight: 300;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            font-size: 1.5rem;
+            text-shadow: 0 0 10px rgba(100, 200, 255, 0.5);
+        }
+        p {
+            margin-top: 5px;
+            font-size: 0.9rem;
+            opacity: 0.8;
+        }
+        .controls-hint {
+            position: absolute;
+            bottom: 20px;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 0.8rem;
+            z-index: 10;
+            pointer-events: none;
+        }
+        
+        #drop-zone-msg {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 2rem;
+            color: white;
+            border: 2px dashed rgba(255,255,255,0.5);
+            padding: 40px;
+            border-radius: 20px;
+            display: none;
+            pointer-events: none;
+            z-index: 50;
+            background: rgba(0,0,0,0.5);
+        }
+    </style>
+    <!-- Import Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- TWEEN.js for smooth animations -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <h1>Particle System</h1>
+        <p>Galaxy, Face & Image Morph</p>
+    </div>
+
+    <div id="drop-zone-msg">Drop Image Here</div>
+
+    <div class="button-container">
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Drag & Drop an image to morph!</div>
+        <div class="btn-group">
+            <button onclick="morphTo('galaxy')">Galaxy</button>
+            <button onclick="morphTo('face')">Face</button>
+            <button onclick="morphTo('image')" id="btn-image" style="display:none">My Image</button>
+        </div>
+    </div>
+
+    <div class="controls-hint">
+        Click & Drag to Rotate • Scroll to Zoom
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <script>
+        // Main Configuration
+        const config = {
+            particleCount: 150000, // Increased from 50000 for much denser images
+            galaxySize: 50,
+            arms: 3,
+            spin: 1,
+            randomness: 0.5,
+            randomnessPower: 3,
+            coreSize: 0.5
+        };
+
+        let scene, camera, renderer, points, geometry, material;
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let rotationSpeed = { x: 0, y: 0 };
+        
+        // Coordinates storage
+        let positionsGalaxy = [];
+        let positionsFace = [];
+        let positionsImage = []; // Dynamic
+        let currentPositions = [];
+        
+        // Color storage for morphing
+        let colorsGalaxy = [];
+        let colorsImage = [];
+        
+        // Animation state
+        let currentShape = 'galaxy'; 
+        let imageLoaded = false;
+
+        // Initialize the scene
+        function init() {
+            const container = document.getElementById('canvas-container');
+
+            // 1. Scene Setup
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x000000, 0.03);
+
+            // 2. Camera Setup
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 0, 40);
+
+            // 3. Renderer Setup
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            // 4. Generate Shapes
+            calculateGalaxyPositions();
+            calculateFacePositions();
+            
+            // Default placeholder image grid
+            const dim = Math.floor(Math.sqrt(config.particleCount));
+            calculatePlanePositions(dim, dim, 1);
+
+            // Set initial state
+            currentPositions = new Float32Array(positionsGalaxy);
+
+            // 5. Create Geometry
+            createParticles();
+
+            // 6. Event Listeners
+            window.addEventListener('resize', onWindowResize, false);
+            
+            // Mouse/Touch
+            document.addEventListener('mousedown', onMouseDown, false);
+            document.addEventListener('mouseup', onMouseUp, false);
+            document.addEventListener('mousemove', onMouseMove, false);
+            document.addEventListener('wheel', onMouseWheel, { passive: false });
+            document.addEventListener('touchstart', onTouchStart, { passive: false });
+            document.addEventListener('touchmove', onTouchMove, { passive: false });
+            document.addEventListener('touchend', onTouchEnd, false);
+
+            // Drag and Drop
+            setupDragDrop();
+
+            animate();
+        }
+
+        function calculateGalaxyPositions() {
+            positionsGalaxy = new Float32Array(config.particleCount * 3);
+            colorsGalaxy = new Float32Array(config.particleCount * 3);
+            
+            // Helper for random color generation
+            const tempColor = new THREE.Color();
+
+            for (let i = 0; i < config.particleCount; i++) {
+                const i3 = i * 3;
+                const radius = Math.random() * config.galaxySize;
+                const spinAngle = radius * config.spin;
+                const branchAngle = (i % config.arms) / config.arms * Math.PI * 2;
+
+                const randomX = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
+                const randomY = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
+                const randomZ = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
+
+                positionsGalaxy[i3] = Math.cos(branchAngle + spinAngle) * radius + randomX;
+                positionsGalaxy[i3 + 1] = randomY * (1 - radius/config.galaxySize) * 5; 
+                positionsGalaxy[i3 + 2] = Math.sin(branchAngle + spinAngle) * radius + randomZ;
+
+                // Mixed Colors Generation
+                // We pick a random hue, high saturation, and variable lightness
+                const hue = Math.random(); 
+                const saturation = 0.8;
+                const lightness = 0.5 + Math.random() * 0.4; // Keep it bright
+                
+                tempColor.setHSL(hue, saturation, lightness);
+
+                colorsGalaxy[i3] = tempColor.r;
+                colorsGalaxy[i3 + 1] = tempColor.g;
+                colorsGalaxy[i3 + 2] = tempColor.b;
+            }
+        }
+
+        function calculateFacePositions() {
+            positionsFace = new Float32Array(config.particleCount * 3);
+            const faceRadius = 12;
+
+            for (let i = 0; i < config.particleCount; i++) {
+                const i3 = i * 3;
+                let x, y, z;
+                
+                const rand = Math.random();
+
+                if (rand < 0.08) { // Left Eye
+                    const r = Math.random() * 2;
+                    const theta = Math.random() * Math.PI * 2;
+                    x = -4 + r * Math.cos(theta);
+                    y = 3 + r * Math.sin(theta);
+                    z = 8 + Math.random(); 
+                } else if (rand < 0.16) { // Right Eye
+                    const r = Math.random() * 2;
+                    const theta = Math.random() * Math.PI * 2;
+                    x = 4 + r * Math.cos(theta);
+                    y = 3 + r * Math.sin(theta);
+                    z = 8 + Math.random();
+                } else if (rand < 0.25) { // Mouth
+                    const t = Math.random(); 
+                    const angle = Math.PI + (t * Math.PI); 
+                    const r = 6;
+                    x = Math.cos(angle) * r;
+                    y = Math.sin(angle) * r * 0.6 - 2; 
+                    z = 8 + Math.random();
+                } else { // Head
+                    const u = Math.random();
+                    const v = Math.random();
+                    const theta = 2 * Math.PI * u;
+                    const phi = Math.acos(2 * v - 1);
+                    x = faceRadius * Math.sin(phi) * Math.cos(theta);
+                    y = faceRadius * Math.sin(phi) * Math.sin(theta);
+                    z = faceRadius * Math.cos(phi);
+                    z *= 0.8;
+                }
+                positionsFace[i3] = x;
+                positionsFace[i3 + 1] = y;
+                positionsFace[i3 + 2] = z;
+            }
+        }
+
+        function calculatePlanePositions(cols, rows, aspectRatio) {
+            positionsImage = new Float32Array(config.particleCount * 3);
+            
+            // Adaptive sizing: fit within a 40-unit box, preserving aspect ratio
+            let width, height;
+            const maxSize = 40;
+            
+            if (aspectRatio >= 1) {
+                // Landscape
+                width = maxSize;
+                height = maxSize / aspectRatio;
+            } else {
+                // Portrait
+                width = maxSize * aspectRatio;
+                height = maxSize;
+            }
+
+            for (let i = 0; i < config.particleCount; i++) {
+                const i3 = i * 3;
+                
+                if (i < cols * rows) {
+                    const col = i % cols;
+                    const row = Math.floor(i / cols);
+
+                    const u = col / (cols - 1 || 1);
+                    const v = row / (rows - 1 || 1);
+
+                    // Center the plane
+                    positionsImage[i3] = (u - 0.5) * width;
+                    positionsImage[i3 + 1] = (0.5 - v) * height; // Invert Y
+                    positionsImage[i3 + 2] = 0;
+                } else {
+                    // Hide unused particles
+                    positionsImage[i3] = 0;
+                    positionsImage[i3 + 1] = 0;
+                    positionsImage[i3 + 2] = -5000; // Far behind
+                }
+            }
+        }
+
+        function createParticles() {
+            geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(currentPositions, 3));
+            // Start with Galaxy colors
+            geometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(colorsGalaxy), 3));
+
+            const scales = new Float32Array(config.particleCount);
+            for(let i=0; i<config.particleCount; i++) scales[i] = Math.random();
+            geometry.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+
+            material = new THREE.ShaderMaterial({
+                depthWrite: false,
+                blending: THREE.AdditiveBlending,
+                vertexColors: true,
+                vertexShader: `
+                    attribute float aScale;
+                    varying vec3 vColor;
+                    void main() {
+                        vColor = color;
+                        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                        gl_Position = projectionMatrix * mvPosition;
+                        gl_PointSize = (10.0 * aScale) * (15.0 / -mvPosition.z);
+                    }
+                `,
+                fragmentShader: `
+                    varying vec3 vColor;
+                    void main() {
+                        float r = distance(gl_PointCoord, vec2(0.5));
+                        if (r > 0.5) discard;
+                        float strength = 1.0 - (r * 2.0);
+                        strength = pow(strength, 1.5);
+                        gl_FragColor = vec4(vColor, strength);
+                    }
+                `
+            });
+
+            points = new THREE.Points(geometry, material);
+            scene.add(points);
+        }
+
+        // --- Drag and Drop Logic ---
+        function setupDragDrop() {
+            const dropZone = document.body;
+            const msg = document.getElementById('drop-zone-msg');
+
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, preventDefaults, false);
+            });
+
+            function preventDefaults(e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => msg.style.display = 'block', false);
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropZone.addEventListener(eventName, () => msg.style.display = 'none', false);
+            });
+
+            dropZone.addEventListener('drop', handleDrop, false);
+        }
+
+        function handleDrop(e) {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+
+            if (files.length > 0) {
+                const file = files[0];
+                if (file.type.match('image.*')) {
+                    processImage(file);
+                }
+            }
+        }
+
+        function processImage(file) {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    const ratio = img.width / img.height;
+                    
+                    let rows = Math.floor(Math.sqrt(config.particleCount / ratio));
+                    let cols = Math.floor(rows * ratio);
+                    
+                    if (rows * cols > config.particleCount) {
+                        rows = Math.floor(config.particleCount / cols);
+                    }
+                    if (rows < 1) rows = 1;
+                    if (cols < 1) cols = 1;
+
+                    // 1. Calculate Spatial Positions
+                    calculatePlanePositions(cols, rows, ratio);
+
+                    // 2. Extract Colors
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    canvas.width = cols;
+                    canvas.height = rows;
+                    
+                    ctx.drawImage(img, 0, 0, cols, rows);
+                    const imageData = ctx.getImageData(0, 0, cols, rows);
+                    const data = imageData.data;
+
+                    colorsImage = new Float32Array(config.particleCount * 3);
+                    // Adjusted brightness: Reduced from 1.8 to 1.0 to prevent washout
+                    const brightnessBoost = 1.0;
+
+                    for(let i=0; i<config.particleCount; i++) {
+                        let r = 0, g = 0, b = 0;
+                        
+                        if (i < cols * rows) {
+                            const i4 = i * 4;
+                            if (i4 < data.length) {
+                                r = data[i4];
+                                g = data[i4+1];
+                                b = data[i4+2];
+                            }
+                        }
+
+                        colorsImage[i*3] = Math.min(1.0, (r / 255) * brightnessBoost);
+                        colorsImage[i*3+1] = Math.min(1.0, (g / 255) * brightnessBoost);
+                        colorsImage[i*3+2] = Math.min(1.0, (b / 255) * brightnessBoost);
+                    }
+
+                    imageLoaded = true;
+                    document.getElementById('btn-image').style.display = 'inline-block';
+                    morphTo('image');
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        window.morphTo = function(shape) {
+            if (shape === currentShape && shape !== 'image') return; // Allow re-morphing image if updated
+            currentShape = shape;
+
+            let targetPositions;
+            let targetColors = colorsGalaxy; // Default colors
+
+            if (shape === 'face') {
+                targetPositions = positionsFace;
+            } else if (shape === 'image') {
+                if(!imageLoaded) return;
+                targetPositions = positionsImage;
+                targetColors = colorsImage;
+            } else {
+                targetPositions = positionsGalaxy;
+            }
+
+            // TWEEN POSITIONS
+            const animData = { t: 0 };
+            const startPositions = Float32Array.from(geometry.attributes.position.array);
+            const startColors = Float32Array.from(geometry.attributes.color.array);
+
+            new TWEEN.Tween(animData)
+                .to({ t: 1 }, 2000)
+                .easing(TWEEN.Easing.Cubic.InOut)
+                .onUpdate(() => {
+                    const posAttr = geometry.attributes.position;
+                    const colAttr = geometry.attributes.color;
+                    
+                    for (let i = 0; i < config.particleCount * 3; i++) {
+                        // Interpolate Positions
+                        posAttr.array[i] = startPositions[i] + (targetPositions[i] - startPositions[i]) * animData.t;
+                        
+                        // Interpolate Colors
+                        colAttr.array[i] = startColors[i] + (targetColors[i] - startColors[i]) * animData.t;
+                    }
+                    posAttr.needsUpdate = true;
+                    colAttr.needsUpdate = true;
+                })
+                .start();
+        };
+
+        function animate() {
+            requestAnimationFrame(animate);
+            TWEEN.update();
+
+            // Auto-rotation (gentle for image/face)
+            if (!isDragging) {
+                if (currentShape === 'galaxy') {
+                     points.rotation.y += 0.001;
+                } else {
+                     // Very slow rock for face/image to show 3D nature
+                     const time = Date.now() * 0.0005;
+                     points.rotation.y = Math.sin(time) * 0.1;
+                }
+            } else {
+                points.rotation.y += rotationSpeed.x;
+                points.rotation.x += rotationSpeed.y;
+            }
+            
+            rotationSpeed.x *= 0.95;
+            rotationSpeed.y *= 0.95;
+
+            renderer.render(scene, camera);
+        }
+
+        // --- Interaction Boilerplate ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        function onMouseDown(event) { isDragging = true; previousMousePosition = { x: event.clientX, y: event.clientY }; }
+        function onMouseUp() { isDragging = false; }
+        function onMouseMove(event) {
+            if (!isDragging) return;
+            const deltaMove = { x: event.clientX - previousMousePosition.x, y: event.clientY - previousMousePosition.y };
+            points.rotation.y += deltaMove.x * 0.005;
+            points.rotation.x += deltaMove.y * 0.005;
+            rotationSpeed = { x: deltaMove.x * 0.002, y: deltaMove.y * 0.002 };
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
+        function onMouseWheel(event) {
+            event.preventDefault();
+            camera.position.z += event.deltaY * 0.05;
+            camera.position.z = Math.max(5, Math.min(100, camera.position.z));
+        }
+        function onTouchStart(event) {
+            if(event.touches.length === 1) {
+                isDragging = true;
+                previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+            }
+        }
+        function onTouchMove(event) {
+            if (!isDragging || event.touches.length !== 1) return;
+            event.preventDefault();
+            const deltaMove = { x: event.touches[0].clientX - previousMousePosition.x, y: event.touches[0].clientY - previousMousePosition.y };
+            points.rotation.y += deltaMove.x * 0.005;
+            points.rotation.x += deltaMove.y * 0.005;
+            previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+        }
+        function onTouchEnd() { isDragging = false; }
+
+        init();
+    </script>
+</body>
+</html>
