@@ -5,6 +5,6 @@
 1. Open your terminal in this project folder.
 2. Run the server command:
    ```bash
-   python3 -m http.server 8080 
+   python3 -m http.server 8080
    ```
 3. Open http://localhost:8080/index.html
