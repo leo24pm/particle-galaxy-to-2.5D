@@ -88,10 +88,23 @@
             gap: 10px;
             flex-direction: column;
             align-items: flex-end;
+            max-width: calc(100vw - 32px);
         }
         .btn-group {
             display: flex;
             gap: 10px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+        @media (max-width: 600px) {
+            .button-container {
+                right: 16px;
+                bottom: 48px;
+            }
+            button {
+                padding: 9px 14px;
+                font-size: 0.75rem;
+            }
         }
         button {
             background: rgba(255, 255, 255, 0.1);
@@ -175,8 +188,10 @@
     <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Drag & Drop an image to morph!</div>
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
+        <input type="file" id="image-upload" accept="image/*" style="display:none">
         <div class="btn-group">
+            <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="morphTo('face')">Face</button>
             <button onclick="morphTo('image')" id="btn-image" style="display:none">My Image</button>
@@ -484,6 +499,17 @@
             });
 
             dropZone.addEventListener('drop', handleDrop, false);
+
+            const fileInput = document.getElementById('image-upload');
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                    const file = e.target.files[0];
+                    if (file.type.match('image.*') || !file.type) {
+                        processImage(file);
+                    }
+                    e.target.value = '';
+                }
+            });
         }
 
         function handleDrop(e) {
@@ -658,6 +684,7 @@
             camera.position.z = Math.max(5, Math.min(100, camera.position.z));
         }
         function onTouchStart(event) {
+            if (event.target.closest('button')) return;
             if(event.touches.length === 1) {
                 isDragging = true;
                 previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
