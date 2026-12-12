@@ -221,6 +221,7 @@
         let isDragging = false;
         let previousMousePosition = { x: 0, y: 0 };
         let rotationSpeed = { x: 0, y: 0 };
+        let lastPinchDist = null;
 
         // Coordinates storage
         let positionsGalaxy = [];
@@ -624,17 +625,33 @@
                     varying vec3 vColor;
 
                     void main() {
-                        float r = distance(gl_PointCoord, vec2(0.5));
-                        if (r > 0.5) discard;
+                        vec2 uv = gl_PointCoord * 2.0 - 1.0;
+                        float r2 = dot(uv, uv);
+                        if (r2 > 1.0) discard;
 
-                        // Soft radial glow for galaxy; smooth anti-aliased disc for face & image
-                        float softAlpha = pow(1.0 - (r * 2.0), 1.5) * 0.75;
-                        float crispAlpha = smoothstep(0.5, 0.22, r);
-                        float alpha = mix(softAlpha, crispAlpha, uCrisp);
+                        float r = sqrt(r2);
 
-                        if (uDepthDiscard > 0.5 && alpha < 0.25) discard;
+                        // Galaxy: soft radial glow
+                        float softAlpha = pow(1.0 - r, 1.5) * 0.75;
 
-                        gl_FragColor = vec4(vColor, alpha);
+                        // Face & Image: raycasted 3D sphere shading per individual particle
+                        float nz = sqrt(max(0.0, 1.0 - r2));
+                        vec3 normal = vec3(uv.x, -uv.y, nz);
+                        vec3 lightDir = normalize(vec3(0.45, 0.55, 0.75));
+                        float diffuse = max(dot(normal, lightDir), 0.0);
+                        vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
+                        float spec = pow(max(dot(normal, halfVec), 0.0), 28.0);
+                        float rim = pow(1.0 - nz, 2.4);
+
+                        vec3 sphereColor = vColor * (0.30 + 0.80 * diffuse) + vec3(0.32) * spec + vColor * 0.22 * rim;
+                        float sphereAlpha = smoothstep(1.0, 0.84, r);
+
+                        vec3 finalColor = mix(vColor, sphereColor, uCrisp);
+                        float alpha = mix(softAlpha, sphereAlpha, uCrisp);
+
+                        if (uDepthDiscard > 0.5 && alpha < 0.35) discard;
+
+                        gl_FragColor = vec4(finalColor, alpha);
                     }
                 `
             });
@@ -796,10 +813,10 @@
                                     b += lapB * sharpen;
                                 }
 
-                                // 3D relief Z: smooth luminance height + gentle curved dome + micro-volume
-                                const dome = (1.0 - 2.0 * (du * du + dv * dv)) * 2.2;
+                                // 3D relief Z: smooth luminance height + gentle curved dome + volumetric thickness
+                                const dome = (1.0 - 2.0 * (du * du + dv * dv)) * 2.4;
                                 const relief = (depthMap[idx] - 0.5) * depthAmplitude;
-                                positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.15;
+                                positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.75;
 
                                 // Subtle slope shading from depth gradient so 3D form pops
                                 let shade = 1.0;
@@ -850,9 +867,9 @@
             if (shape === 'face') {
                 targetPositions = positionsFace;
                 targetColors = colorsFace;
-                targetCrisp = 0.92;
-                targetSpacing = 0.11;
-                targetCoverage = 1.15;
+                targetCrisp = 1.0;
+                targetSpacing = 0.13;
+                targetCoverage = 1.20;
                 material.blending = THREE.NormalBlending;
                 material.depthWrite = true;
                 material.uniforms.uDepthDiscard.value = 1.0;
@@ -861,7 +878,7 @@
                 targetColors = colorsImage;
                 targetCrisp = 1.0;
                 targetSpacing = imageGridSpacing;
-                targetCoverage = 2.15;
+                targetCoverage = 1.18;
                 material.blending = THREE.NormalBlending;
                 material.depthWrite = true;
                 material.uniforms.uDepthDiscard.value = 1.0;
@@ -934,19 +951,15 @@
 
             if (!isDragging) {
                 if (currentShape === 'galaxy') {
-                     points.rotation.y += 0.001;
-                } else {
-                     const time = Date.now() * 0.0005;
-                     points.rotation.y = Math.sin(time) * 0.28;
-                     points.rotation.x = Math.sin(time * 0.65) * 0.10;
+                    points.rotation.y += 0.001;
                 }
-            } else {
+                // Preserve user's viewing angle with smooth inertia (never snap/reset)
                 points.rotation.y += rotationSpeed.x;
                 points.rotation.x += rotationSpeed.y;
             }
 
-            rotationSpeed.x *= 0.95;
-            rotationSpeed.y *= 0.95;
+            rotationSpeed.x *= 0.94;
+            rotationSpeed.y *= 0.94;
 
             renderer.render(scene, camera);
         }
@@ -977,20 +990,41 @@
         }
         function onTouchStart(event) {
             if (event.target.closest('button')) return;
-            if(event.touches.length === 1) {
+            if (event.touches.length === 1) {
                 isDragging = true;
+                lastPinchDist = null;
                 previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+                rotationSpeed = { x: 0, y: 0 };
+            } else if (event.touches.length === 2) {
+                isDragging = false;
+                const dx = event.touches[0].clientX - event.touches[1].clientX;
+                const dy = event.touches[0].clientY - event.touches[1].clientY;
+                lastPinchDist = Math.hypot(dx, dy);
             }
         }
         function onTouchMove(event) {
+            if (event.touches.length === 2 && lastPinchDist !== null) {
+                event.preventDefault();
+                const dx = event.touches[0].clientX - event.touches[1].clientX;
+                const dy = event.touches[0].clientY - event.touches[1].clientY;
+                const dist = Math.hypot(dx, dy);
+                const delta = lastPinchDist - dist;
+                camera.position.z = Math.max(3, Math.min(100, camera.position.z + delta * 0.12));
+                lastPinchDist = dist;
+                return;
+            }
             if (!isDragging || event.touches.length !== 1) return;
             event.preventDefault();
             const deltaMove = { x: event.touches[0].clientX - previousMousePosition.x, y: event.touches[0].clientY - previousMousePosition.y };
             points.rotation.y += deltaMove.x * 0.005;
             points.rotation.x += deltaMove.y * 0.005;
+            rotationSpeed = { x: deltaMove.x * 0.0025, y: deltaMove.y * 0.0025 };
             previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
         }
-        function onTouchEnd() { isDragging = false; }
+        function onTouchEnd(event) {
+            if (event.touches.length < 2) lastPinchDist = null;
+            if (event.touches.length === 0) isDragging = false;
+        }
 
         init();
     </script>
