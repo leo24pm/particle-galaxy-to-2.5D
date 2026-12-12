@@ -359,10 +359,10 @@
                 const tempColor = new THREE.Color();
                 const baseRadii = new Float32Array(BASE_PARTICLES);
 
-                // Generate base 400,000 galaxy stars (sqrt-like radial spread keeps the center clear and uncluttered)
+                // Generate base 400,000 galaxy stars (exact original distribution & core)
                 for (let i = 0; i < BASE_PARTICLES; i++) {
                     const i3 = i * 3;
-                    const radius = Math.pow(Math.random(), 0.65) * config.galaxySize;
+                    const radius = Math.random() * config.galaxySize;
                     baseRadii[i] = radius;
                     masterGalaxyParent[i] = i;
 
@@ -380,15 +380,13 @@
                     const normalizedRadius = radius / config.galaxySize;
                     let r, g, b;
 
-                    if (normalizedRadius < 0.22) {
-                        const t = normalizedRadius / 0.22;
+                    if (normalizedRadius < 0.20) {
+                        const t = normalizedRadius / 0.20;
                         tempColor.setHSL(Math.random(), 1.0, 0.65);
 
-                        // Keep core warm and clear without blowing out to solid white
-                        const coreDim = 0.42 + 0.58 * t;
-                        const coreR = 1.0 * coreDim;
-                        const coreG = (0.86 - t * 0.26) * coreDim;
-                        const coreB = (0.62 - t * 0.48) * coreDim;
+                        const coreR = 1.0;
+                        const coreG = 0.90 - t * 0.30;
+                        const coreB = 0.70 - t * 0.55;
 
                         r = coreR + (tempColor.r - coreR) * t;
                         g = coreG + (tempColor.g - coreG) * t;
@@ -409,7 +407,7 @@
                 const bodyParents = [];
                 for (let i = 0; i < BASE_PARTICLES; i++) {
                     const normR = baseRadii[i] / config.galaxySize;
-                    if (normR >= 0.25 && Math.random() < Math.pow(normR, 0.8)) {
+                    if (normR >= 0.25 && Math.random() < Math.pow(normR, 0.75)) {
                         bodyParents.push(i);
                     }
                 }
@@ -994,14 +992,13 @@
                     alpha: 0.32
                 };
             }
-            const galaxyAlpha = config.particleCount >= 1200000 ? 0.45 : (config.particleCount >= 800000 ? 0.56 : 0.72);
             return {
                 positions: positionsGalaxy,
                 colors: colorsGalaxy,
                 crisp: 0.0,
                 spacing: 0.1,
                 coverage: 1.35,
-                alpha: galaxyAlpha
+                alpha: 0.75
             };
         }
 
