@@ -519,9 +519,9 @@
                     const u = col / (cols - 1 || 1);
                     const v = row / (rows - 1 || 1);
 
-                    // Stratified sub-cell jitter breaks up the regular lattice to prevent Moiré stripes
-                    const jitterX = (Math.random() - 0.5) * 0.72 * cellW;
-                    const jitterY = (Math.random() - 0.5) * 0.72 * cellH;
+                    // Subtle stratified jitter breaks up Moiré without opening gaps
+                    const jitterX = (Math.random() - 0.5) * 0.44 * cellW;
+                    const jitterY = (Math.random() - 0.5) * 0.44 * cellH;
 
                     positionsImage[i3] = (u - 0.5) * width + jitterX;
                     positionsImage[i3 + 1] = (0.5 - v) * height + jitterY;
@@ -629,7 +629,7 @@
 
                         // Soft radial glow for galaxy; smooth anti-aliased disc for face & image
                         float softAlpha = pow(1.0 - (r * 2.0), 1.5) * 0.75;
-                        float crispAlpha = smoothstep(0.5, 0.14, r);
+                        float crispAlpha = smoothstep(0.5, 0.22, r);
                         float alpha = mix(softAlpha, crispAlpha, uCrisp);
 
                         if (uDepthDiscard > 0.5 && alpha < 0.25) discard;
@@ -724,7 +724,7 @@
                         const data = imageData.data;
 
                         colorsImage = new Float32Array(config.particleCount * 3);
-                        const sharpen = 0.14; // Subtle unsharp mask for crisp edges & fine details
+                        const sharpen = 0.08; // Gentle unsharp mask for crisp edges without amplifying grain
 
                         for (let row = 0; row < rows; row++) {
                             for (let col = 0; col < cols; col++) {
@@ -804,7 +804,7 @@
                 targetColors = colorsImage;
                 targetCrisp = 1.0;
                 targetSpacing = imageGridSpacing;
-                targetCoverage = 1.58;
+                targetCoverage = 2.15;
                 material.blending = THREE.NormalBlending;
                 material.depthWrite = false;
                 material.uniforms.uDepthDiscard.value = 0.0;
