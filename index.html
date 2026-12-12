@@ -569,10 +569,11 @@
                     uMorph: { value: 1.0 },
                     uCrisp: { value: 0.0 },
                     uGridSpacing: { value: 0.1 },
-                    uDotCoverage: { value: 1.25 },
+                    uDotCoverage: { value: 1.05 },
+                    uAlphaScale: { value: 0.75 },
                     uPixelRatio: { value: renderer.getPixelRatio() },
                     uViewportHeight: { value: window.innerHeight },
-                    uDepthDiscard: { value: 0.0 }
+                    uTime: { value: 0.0 }
                 },
                 vertexShader: `
                     attribute vec3 aTargetPos;
@@ -585,8 +586,10 @@
                     uniform float uDotCoverage;
                     uniform float uPixelRatio;
                     uniform float uViewportHeight;
+                    uniform float uTime;
 
                     varying vec3 vColor;
+                    varying float vTwinkle;
 
                     void main() {
                         vec3 pos = mix(position, aTargetPos, uMorph);
@@ -602,33 +605,40 @@
                         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
                         gl_Position = projectionMatrix * mvPosition;
 
+                        // Subtle organic star shimmer
+                        vTwinkle = 0.86 + 0.14 * sin(uTime * 2.4 + aScale * 40.0 + pos.x * 0.7 + pos.y * 0.7);
+
                         float dist = max(-mvPosition.z, 0.1);
                         float galaxySize = (13.0 * aScale) * (15.0 / dist) * (0.75 * uPixelRatio);
 
-                        // Exact screen-space cell size for 75 deg vertical FOV: 2 * tan(37.5 deg) = 1.53465
+                        // Exact screen-space cell size for 75 deg vertical FOV, with gentle star-size variation
                         float pxPerUnit = (uViewportHeight * uPixelRatio) / (1.53465 * dist);
-                        float crispSize = max(uGridSpacing * pxPerUnit * uDotCoverage, 1.35 * uPixelRatio);
+                        float starVar = 0.70 + 0.50 * aScale;
+                        float crispStarSize = max(uGridSpacing * pxPerUnit * uDotCoverage * starVar, 1.35 * uPixelRatio);
 
-                        gl_PointSize = mix(galaxySize, crispSize, uCrisp);
+                        gl_PointSize = mix(galaxySize, crispStarSize, uCrisp);
                     }
                 `,
                 fragmentShader: `
                     uniform float uCrisp;
-                    uniform float uDepthDiscard;
+                    uniform float uAlphaScale;
                     varying vec3 vColor;
+                    varying float vTwinkle;
 
                     void main() {
                         float r = distance(gl_PointCoord, vec2(0.5));
                         if (r > 0.5) discard;
 
-                        // Soft radial glow for galaxy; crisp anti-aliased disc for face & image
-                        float softAlpha = pow(1.0 - (r * 2.0), 1.5) * 0.75;
-                        float crispAlpha = smoothstep(0.5, 0.30, r);
-                        float alpha = mix(softAlpha, crispAlpha, uCrisp);
+                        // Galaxy: soft wide nebula glow
+                        float galaxyGlow = pow(1.0 - (r * 2.0), 1.5);
 
-                        if (uDepthDiscard > 0.5 && alpha < 0.25) discard;
+                        // Constructed Face/Image: crisp pinpoint star core + tight starlight halo
+                        float starCore = smoothstep(0.28, 0.0, r);
+                        float starHalo = pow(1.0 - (r * 2.0), 2.8);
+                        float sharpStar = clamp(starCore * 0.85 + starHalo * 0.65, 0.0, 1.0);
 
-                        gl_FragColor = vec4(vColor, alpha);
+                        float strength = mix(galaxyGlow, sharpStar, uCrisp) * vTwinkle;
+                        gl_FragColor = vec4(vColor * (0.9 + 0.25 * starCore * uCrisp), strength * uAlphaScale);
                     }
                 `
             });
@@ -746,9 +756,17 @@
                                     b += lapB * sharpen;
                                 }
 
-                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r));
-                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g));
-                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b));
+                                r = Math.max(0, Math.min(1, r));
+                                g = Math.max(0, Math.min(1, g));
+                                b = Math.max(0, Math.min(1, b));
+
+                                // Gentle deep-shadow taper so dark backgrounds stay deep space under additive star glow
+                                const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                                const shadowFade = lum < 0.14 ? Math.pow(lum / 0.14, 1.8) : 1.0;
+
+                                colorsImage[idx * 3] = r * shadowFade;
+                                colorsImage[idx * 3 + 1] = g * shadowFade;
+                                colorsImage[idx * 3 + 2] = b * shadowFade;
                             }
                         }
                     } catch (securityError) {
@@ -782,37 +800,30 @@
             currentShape = shape;
 
             let targetPositions, targetColors;
-            let targetCrisp, targetSpacing, targetCoverage;
+            let targetCrisp, targetSpacing, targetCoverage, targetAlpha;
 
             if (shape === 'face') {
                 targetPositions = positionsFace;
                 targetColors = colorsFace;
-                targetCrisp = 0.92;
-                targetSpacing = 0.11;
-                targetCoverage = 1.15;
-                material.blending = THREE.NormalBlending;
-                material.depthWrite = true;
-                material.uniforms.uDepthDiscard.value = 1.0;
+                targetCrisp = 1.0;
+                targetSpacing = 0.095;
+                targetCoverage = 0.92;
+                targetAlpha = 0.62;
             } else if (shape === 'image') {
                 targetPositions = positionsImage;
                 targetColors = colorsImage;
                 targetCrisp = 1.0;
                 targetSpacing = imageGridSpacing;
-                targetCoverage = 1.28;
-                material.blending = THREE.NormalBlending;
-                material.depthWrite = false;
-                material.uniforms.uDepthDiscard.value = 0.0;
+                targetCoverage = 1.08;
+                targetAlpha = 0.82;
             } else {
                 targetPositions = positionsGalaxy;
                 targetColors = colorsGalaxy;
                 targetCrisp = 0.0;
                 targetSpacing = 0.1;
-                targetCoverage = 1.25;
-                material.blending = THREE.AdditiveBlending;
-                material.depthWrite = false;
-                material.uniforms.uDepthDiscard.value = 0.0;
+                targetCoverage = 1.05;
+                targetAlpha = 0.75;
             }
-            material.needsUpdate = true;
 
             // Bake current GPU-interpolated state into start attributes
             const posAttr = geometry.attributes.position;
@@ -844,7 +855,8 @@
                 morph: 0,
                 crisp: material.uniforms.uCrisp.value,
                 spacing: material.uniforms.uGridSpacing.value,
-                coverage: material.uniforms.uDotCoverage.value
+                coverage: material.uniforms.uDotCoverage.value,
+                alpha: material.uniforms.uAlphaScale.value
             };
             material.uniforms.uMorph.value = 0;
 
@@ -853,7 +865,8 @@
                     morph: 1,
                     crisp: targetCrisp,
                     spacing: targetSpacing,
-                    coverage: targetCoverage
+                    coverage: targetCoverage,
+                    alpha: targetAlpha
                 }, 1800)
                 .easing(TWEEN.Easing.Cubic.InOut)
                 .onUpdate(() => {
@@ -861,6 +874,7 @@
                     material.uniforms.uCrisp.value = animData.crisp;
                     material.uniforms.uGridSpacing.value = animData.spacing;
                     material.uniforms.uDotCoverage.value = animData.coverage;
+                    material.uniforms.uAlphaScale.value = animData.alpha;
                 })
                 .start();
         };
@@ -868,6 +882,10 @@
         function animate() {
             requestAnimationFrame(animate);
             TWEEN.update();
+
+            if (material && material.uniforms) {
+                material.uniforms.uTime.value = performance.now() * 0.001;
+            }
 
             if (!isDragging) {
                 if (currentShape === 'galaxy') {
