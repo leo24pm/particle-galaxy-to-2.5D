@@ -328,12 +328,16 @@
             colorsGalaxy = new Float32Array(config.particleCount * 3);
 
             const tempColor = new THREE.Color();
+            const armCount = Math.ceil(config.particleCount / config.arms);
 
             for (let i = 0; i < config.particleCount; i++) {
                 const i3 = i * 3;
-                const radius = Math.random() * config.galaxySize;
+                const arm = i % config.arms;
+                const slot = Math.floor(i / config.arms);
+                // Ordered along each spiral arm so count changes split/merge locally in place
+                const radius = ((slot + Math.random()) / armCount) * config.galaxySize;
                 const spinAngle = radius * config.spin;
-                const branchAngle = (i % config.arms) / config.arms * Math.PI * 2;
+                const branchAngle = (arm / config.arms) * Math.PI * 2;
 
                 const randomX = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
                 const randomY = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
@@ -392,7 +396,8 @@
             for (let i = 0; i < config.particleCount; i++) {
                 const i3 = i * 3;
                 let x, y, z, r, g, b;
-                const rand = Math.random();
+                // Deterministic feature bucket by index so count changes split/merge within each feature
+                const rand = i / config.particleCount;
 
                 if (rand < 0.075) { // Left Eye (sclera, iris, pupil)
                     const cx = -4.0, cy = 2.4;
@@ -966,6 +971,14 @@
                     return tr * toCols + tc;
                 }
                 return toCount - 1;
+            }
+            if (currentShape === 'galaxy') {
+                const arm = i % config.arms;
+                const fromSlot = Math.floor(i / config.arms);
+                const fromArmCount = Math.ceil(fromCount / config.arms);
+                const toArmCount = Math.ceil(toCount / config.arms);
+                const toSlot = Math.min(toArmCount - 1, Math.floor((fromSlot / fromArmCount) * toArmCount));
+                return Math.min(toCount - 1, toSlot * config.arms + arm);
             }
             return Math.min(toCount - 1, Math.floor((i / fromCount) * toCount));
         }
