@@ -725,11 +725,55 @@
 
                         colorsImage = new Float32Array(config.particleCount * 3);
                         const sharpen = 0.08; // Gentle unsharp mask for crisp edges without amplifying grain
+                        const totalPixels = Math.min(rows * cols, config.particleCount);
 
+                        // 1. Build luminance buffer for smooth 3D depth relief
+                        const lumMap = new Float32Array(rows * cols);
+                        for (let i = 0; i < totalPixels; i++) {
+                            const i4 = i * 4;
+                            lumMap[i] = (0.2126 * data[i4] + 0.7152 * data[i4 + 1] + 0.0722 * data[i4 + 2]) / 255;
+                        }
+
+                        // 2. Two-pass separable box blur for smooth, organic 3D surface (no jagged spikes)
+                        const tempMap = new Float32Array(rows * cols);
+                        const depthMap = new Float32Array(rows * cols);
+                        const blurR = 2;
+                        for (let pass = 0; pass < 2; pass++) {
+                            const src = pass === 0 ? lumMap : depthMap;
+                            // Horizontal pass
+                            for (let row = 0; row < rows; row++) {
+                                const rowOff = row * cols;
+                                for (let col = 0; col < cols; col++) {
+                                    let sum = 0, cnt = 0;
+                                    const c0 = Math.max(0, col - blurR);
+                                    const c1 = Math.min(cols - 1, col + blurR);
+                                    for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
+                                    tempMap[rowOff + col] = sum / cnt;
+                                }
+                            }
+                            // Vertical pass
+                            for (let row = 0; row < rows; row++) {
+                                const r0 = Math.max(0, row - blurR);
+                                const r1 = Math.min(rows - 1, row + blurR);
+                                for (let col = 0; col < cols; col++) {
+                                    let sum = 0, cnt = 0;
+                                    for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
+                                    depthMap[row * cols + col] = sum / cnt;
+                                }
+                            }
+                        }
+
+                        // 3. Apply colors, subtle 3D relief shading, and Z-depth displacement
+                        const depthAmplitude = 7.5;
                         for (let row = 0; row < rows; row++) {
+                            const v = row / (rows - 1 || 1);
+                            const dv = v - 0.5;
                             for (let col = 0; col < cols; col++) {
                                 const idx = row * cols + col;
                                 if (idx >= config.particleCount) break;
+
+                                const u = col / (cols - 1 || 1);
+                                const du = u - 0.5;
 
                                 const i4 = idx * 4;
                                 let r = data[i4] / 255;
@@ -740,21 +784,34 @@
                                 if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
                                     const l = (idx - 1) * 4;
                                     const ri = (idx + 1) * 4;
-                                    const u = (idx - cols) * 4;
-                                    const d = (idx + cols) * 4;
+                                    const up = (idx - cols) * 4;
+                                    const dn = (idx + cols) * 4;
 
-                                    const lapR = 4 * r - (data[l] + data[ri] + data[u] + data[d]) / 255;
-                                    const lapG = 4 * g - (data[l + 1] + data[ri + 1] + data[u + 1] + data[d + 1]) / 255;
-                                    const lapB = 4 * b - (data[l + 2] + data[ri + 2] + data[u + 2] + data[d + 2]) / 255;
+                                    const lapR = 4 * r - (data[l] + data[ri] + data[up] + data[dn]) / 255;
+                                    const lapG = 4 * g - (data[l + 1] + data[ri + 1] + data[up + 1] + data[dn + 1]) / 255;
+                                    const lapB = 4 * b - (data[l + 2] + data[ri + 2] + data[up + 2] + data[dn + 2]) / 255;
 
                                     r += lapR * sharpen;
                                     g += lapG * sharpen;
                                     b += lapB * sharpen;
                                 }
 
-                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r));
-                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g));
-                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b));
+                                // 3D relief Z: smooth luminance height + gentle curved dome + micro-volume
+                                const dome = (1.0 - 2.0 * (du * du + dv * dv)) * 2.2;
+                                const relief = (depthMap[idx] - 0.5) * depthAmplitude;
+                                positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.15;
+
+                                // Subtle slope shading from depth gradient so 3D form pops
+                                let shade = 1.0;
+                                if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
+                                    const dx = depthMap[idx + 1] - depthMap[idx - 1];
+                                    const dy = depthMap[idx + cols] - depthMap[idx - cols];
+                                    shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
+                                }
+
+                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r * shade));
+                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g * shade));
+                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b * shade));
                             }
                         }
                     } catch (securityError) {
@@ -806,8 +863,8 @@
                 targetSpacing = imageGridSpacing;
                 targetCoverage = 2.15;
                 material.blending = THREE.NormalBlending;
-                material.depthWrite = false;
-                material.uniforms.uDepthDiscard.value = 0.0;
+                material.depthWrite = true;
+                material.uniforms.uDepthDiscard.value = 1.0;
             } else {
                 targetPositions = positionsGalaxy;
                 targetColors = colorsGalaxy;
@@ -880,7 +937,8 @@
                      points.rotation.y += 0.001;
                 } else {
                      const time = Date.now() * 0.0005;
-                     points.rotation.y = Math.sin(time) * 0.15;
+                     points.rotation.y = Math.sin(time) * 0.28;
+                     points.rotation.x = Math.sin(time * 0.65) * 0.10;
                 }
             } else {
                 points.rotation.y += rotationSpeed.x;
