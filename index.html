@@ -241,8 +241,10 @@
 
     <script>
         // Main Configuration
+        const BASE_PARTICLES = 400000;
+        const MAX_PARTICLES = 1200000;
         const config = {
-            particleCount: 400000,
+            particleCount: BASE_PARTICLES,
             galaxySize: 50,
             arms: 3,
             spin: 1,
@@ -257,7 +259,13 @@
         let rotationSpeed = { x: 0, y: 0 };
         let lastPinchDist = null;
 
-        // Coordinates storage
+        // Master hierarchical particle pools (0..400k base, 400k..800k & 800k..1.2M local splits)
+        let masterGalaxyPos = null;
+        let masterGalaxyCol = null;
+        let masterFacePos = null;
+        let masterFaceCol = null;
+
+        // Active slices for current particleCount
         let positionsGalaxy = [];
         let positionsFace = [];
         let positionsImage = []; // Dynamic
@@ -324,80 +332,97 @@
         }
 
         function calculateGalaxyPositions() {
-            positionsGalaxy = new Float32Array(config.particleCount * 3);
-            colorsGalaxy = new Float32Array(config.particleCount * 3);
+            if (!masterGalaxyPos) {
+                masterGalaxyPos = new Float32Array(MAX_PARTICLES * 3);
+                masterGalaxyCol = new Float32Array(MAX_PARTICLES * 3);
 
-            const tempColor = new THREE.Color();
-            const armCount = Math.ceil(config.particleCount / config.arms);
+                const tempColor = new THREE.Color();
 
-            for (let i = 0; i < config.particleCount; i++) {
-                const i3 = i * 3;
-                const arm = i % config.arms;
-                const slot = Math.floor(i / config.arms);
-                // Ordered along each spiral arm so count changes split/merge locally in place
-                const radius = ((slot + Math.random()) / armCount) * config.galaxySize;
-                const spinAngle = radius * config.spin;
-                const branchAngle = (arm / config.arms) * Math.PI * 2;
+                // Generate base 400,000 galaxy stars
+                for (let i = 0; i < BASE_PARTICLES; i++) {
+                    const i3 = i * 3;
+                    const radius = Math.random() * config.galaxySize;
+                    const spinAngle = radius * config.spin;
+                    const branchAngle = (i % config.arms) / config.arms * Math.PI * 2;
 
-                const randomX = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
-                const randomY = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
-                const randomZ = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
+                    const randomX = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
+                    const randomY = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
+                    const randomZ = Math.pow(Math.random(), config.randomnessPower) * (Math.random() < 0.5 ? 1 : -1) * config.randomness * radius;
 
-                positionsGalaxy[i3] = Math.cos(branchAngle + spinAngle) * radius + randomX;
-                positionsGalaxy[i3 + 1] = randomY * (1 - radius/config.galaxySize) * 3;
-                positionsGalaxy[i3 + 2] = Math.sin(branchAngle + spinAngle) * radius + randomZ;
+                    masterGalaxyPos[i3] = Math.cos(branchAngle + spinAngle) * radius + randomX;
+                    masterGalaxyPos[i3 + 1] = randomY * (1 - radius / config.galaxySize) * 3;
+                    masterGalaxyPos[i3 + 2] = Math.sin(branchAngle + spinAngle) * radius + randomZ;
 
-                const normalizedRadius = radius / config.galaxySize;
-                let r, g, b;
+                    const normalizedRadius = radius / config.galaxySize;
+                    let r, g, b;
 
-                // Threshold for a realistic warm stellar core (20% of galaxy size)
-                if (normalizedRadius < 0.20) {
-                    const t = normalizedRadius / 0.20;
+                    if (normalizedRadius < 0.20) {
+                        const t = normalizedRadius / 0.20;
+                        tempColor.setHSL(Math.random(), 1.0, 0.65);
 
-                    // Generate a highly vibrant random target color for transition to arms
-                    tempColor.setHSL(Math.random(), 1.0, 0.65);
+                        const coreR = 1.0;
+                        const coreG = 0.90 - t * 0.30;
+                        const coreB = 0.70 - t * 0.55;
 
-                    // Core: Smooth transition from hot white-gold center to a deep glowing gold-orange
-                    const coreR = 1.0;
-                    const coreG = 0.90 - t * 0.30;
-                    const coreB = 0.70 - t * 0.55;
+                        r = coreR + (tempColor.r - coreR) * t;
+                        g = coreG + (tempColor.g - coreG) * t;
+                        b = coreB + (tempColor.b - coreB) * t;
+                    } else {
+                        tempColor.setHSL(Math.random(), 1.0, 0.65);
+                        r = tempColor.r;
+                        g = tempColor.g;
+                        b = tempColor.b;
+                    }
 
-                    r = coreR + (tempColor.r - coreR) * t;
-                    g = coreG + (tempColor.g - coreG) * t;
-                    b = coreB + (tempColor.b - coreB) * t;
-                } else {
-                    tempColor.setHSL(Math.random(), 1.0, 0.65);
-                    r = tempColor.r;
-                    g = tempColor.g;
-                    b = tempColor.b;
+                    masterGalaxyCol[i3] = r;
+                    masterGalaxyCol[i3 + 1] = g;
+                    masterGalaxyCol[i3 + 2] = b;
                 }
 
-                colorsGalaxy[i3] = r;
-                colorsGalaxy[i3 + 1] = g;
-                colorsGalaxy[i3 + 2] = b;
+                // Generate child stars (400k..1.2M) as local splits right beside their parent star
+                for (let i = BASE_PARTICLES; i < MAX_PARTICLES; i++) {
+                    const p = i % BASE_PARTICLES;
+                    const i3 = i * 3;
+                    const p3 = p * 3;
+
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    const dist = 0.35 + Math.random() * 1.15;
+
+                    masterGalaxyPos[i3] = masterGalaxyPos[p3] + dist * Math.sin(phi) * Math.cos(theta);
+                    masterGalaxyPos[i3 + 1] = masterGalaxyPos[p3 + 1] + dist * Math.cos(phi) * 0.6;
+                    masterGalaxyPos[i3 + 2] = masterGalaxyPos[p3 + 2] + dist * Math.sin(phi) * Math.sin(theta);
+
+                    masterGalaxyCol[i3] = Math.min(1, Math.max(0, masterGalaxyCol[p3] + (Math.random() - 0.5) * 0.12));
+                    masterGalaxyCol[i3 + 1] = Math.min(1, Math.max(0, masterGalaxyCol[p3 + 1] + (Math.random() - 0.5) * 0.12));
+                    masterGalaxyCol[i3 + 2] = Math.min(1, Math.max(0, masterGalaxyCol[p3 + 2] + (Math.random() - 0.5) * 0.12));
+                }
             }
+
+            positionsGalaxy = masterGalaxyPos.subarray(0, config.particleCount * 3);
+            colorsGalaxy = masterGalaxyCol.subarray(0, config.particleCount * 3);
         }
 
         function calculateFacePositions() {
-            positionsFace = new Float32Array(config.particleCount * 3);
-            colorsFace = new Float32Array(config.particleCount * 3);
+            if (!masterFacePos) {
+                masterFacePos = new Float32Array(MAX_PARTICLES * 3);
+                masterFaceCol = new Float32Array(MAX_PARTICLES * 3);
 
-            const rx = 11.2, ry = 14.2, rz = 10.6;
+                const rx = 11.2, ry = 14.2, rz = 10.6;
 
-            // Helper to compute head surface Z for front features (x, y)
-            function headSurfaceZ(x, y) {
-                const ny = y / ry;
-                const jawTaper = ny < 0 ? 1.0 + ny * 0.24 : 1.0 - ny * 0.04;
-                const nx = x / (rx * jawTaper);
-                const val = 1.0 - nx * nx - ny * ny;
-                return val > 0 ? Math.sqrt(val) * rz : 0;
-            }
+                // Helper to compute head surface Z for front features (x, y)
+                function headSurfaceZ(x, y) {
+                    const ny = y / ry;
+                    const jawTaper = ny < 0 ? 1.0 + ny * 0.24 : 1.0 - ny * 0.04;
+                    const nx = x / (rx * jawTaper);
+                    const val = 1.0 - nx * nx - ny * ny;
+                    return val > 0 ? Math.sqrt(val) * rz : 0;
+                }
 
-            for (let i = 0; i < config.particleCount; i++) {
-                const i3 = i * 3;
-                let x, y, z, r, g, b;
-                // Deterministic feature bucket by index so count changes split/merge within each feature
-                const rand = i / config.particleCount;
+                for (let i = 0; i < BASE_PARTICLES; i++) {
+                    const i3 = i * 3;
+                    let x, y, z, r, g, b;
+                    const rand = Math.random();
 
                 if (rand < 0.075) { // Left Eye (sclera, iris, pupil)
                     const cx = -4.0, cy = 2.4;
@@ -519,14 +544,37 @@
                     b = Math.min(1.0, 0.95 * keyLight + 0.55 * rim + 0.14);
                 }
 
-                positionsFace[i3] = x;
-                positionsFace[i3 + 1] = y;
-                positionsFace[i3 + 2] = z;
+                    masterFacePos[i3] = x;
+                    masterFacePos[i3 + 1] = y;
+                    masterFacePos[i3 + 2] = z;
 
-                colorsFace[i3] = r;
-                colorsFace[i3 + 1] = g;
-                colorsFace[i3 + 2] = b;
+                    masterFaceCol[i3] = r;
+                    masterFaceCol[i3 + 1] = g;
+                    masterFaceCol[i3 + 2] = b;
+                }
+
+                // Child face stars (400k..1.2M) split locally beside their parent star
+                for (let i = BASE_PARTICLES; i < MAX_PARTICLES; i++) {
+                    const p = i % BASE_PARTICLES;
+                    const i3 = i * 3;
+                    const p3 = p * 3;
+
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    const dist = 0.08 + Math.random() * 0.24;
+
+                    masterFacePos[i3] = masterFacePos[p3] + dist * Math.sin(phi) * Math.cos(theta);
+                    masterFacePos[i3 + 1] = masterFacePos[p3 + 1] + dist * Math.cos(phi);
+                    masterFacePos[i3 + 2] = masterFacePos[p3 + 2] + dist * Math.sin(phi) * Math.sin(theta);
+
+                    masterFaceCol[i3] = masterFaceCol[p3];
+                    masterFaceCol[i3 + 1] = masterFaceCol[p3 + 1];
+                    masterFaceCol[i3 + 2] = masterFaceCol[p3 + 2];
+                }
             }
+
+            positionsFace = masterFacePos.subarray(0, config.particleCount * 3);
+            colorsFace = masterFaceCol.subarray(0, config.particleCount * 3);
         }
 
         function calculatePlanePositions(cols, rows, aspectRatio) {
@@ -1014,20 +1062,38 @@
             const targetState = getShapeRenderState(currentShape);
 
             if (newCount > prevCount) {
-                // EXPAND: smoothly split/separate each existing star into new denser stars
+                // EXPAND: existing stars stay in place while new stars split directly out of their parent
                 const startPos = new Float32Array(newCount * 3);
                 const startCol = new Float32Array(newCount * 3);
 
-                for (let i = 0; i < newCount; i++) {
-                    const srcIdx = mapParticleIndex(i, newCount, prevCount, imageCols, imageRows, prevCols, prevRows);
-                    const i3 = i * 3;
-                    const s3 = srcIdx * 3;
-                    startPos[i3] = baked.positions[s3];
-                    startPos[i3 + 1] = baked.positions[s3 + 1];
-                    startPos[i3 + 2] = baked.positions[s3 + 2];
-                    startCol[i3] = baked.colors[s3];
-                    startCol[i3 + 1] = baked.colors[s3 + 1];
-                    startCol[i3 + 2] = baked.colors[s3 + 2];
+                if (currentShape === 'galaxy' || currentShape === 'face') {
+                    // Existing particles stay completely still
+                    startPos.set(baked.positions, 0);
+                    startCol.set(baked.colors, 0);
+                    // New particles start at their exact parent star's position and separate locally
+                    for (let i = prevCount; i < newCount; i++) {
+                        const p = i % BASE_PARTICLES;
+                        const i3 = i * 3;
+                        const p3 = p * 3;
+                        startPos[i3] = baked.positions[p3];
+                        startPos[i3 + 1] = baked.positions[p3 + 1];
+                        startPos[i3 + 2] = baked.positions[p3 + 2];
+                        startCol[i3] = baked.colors[p3];
+                        startCol[i3 + 1] = baked.colors[p3 + 1];
+                        startCol[i3 + 2] = baked.colors[p3 + 2];
+                    }
+                } else {
+                    for (let i = 0; i < newCount; i++) {
+                        const srcIdx = mapParticleIndex(i, newCount, prevCount, imageCols, imageRows, prevCols, prevRows);
+                        const i3 = i * 3;
+                        const s3 = srcIdx * 3;
+                        startPos[i3] = baked.positions[s3];
+                        startPos[i3 + 1] = baked.positions[s3 + 1];
+                        startPos[i3 + 2] = baked.positions[s3 + 2];
+                        startCol[i3] = baked.colors[s3];
+                        startCol[i3 + 1] = baked.colors[s3 + 1];
+                        startCol[i3 + 2] = baked.colors[s3 + 2];
+                    }
                 }
 
                 replaceGeometry(
@@ -1045,8 +1111,8 @@
 
                 const animData = { morph: 0, spacing: prevSpacing, alpha: startAlpha };
                 new TWEEN.Tween(animData)
-                    .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1100)
-                    .easing(TWEEN.Easing.Cubic.InOut)
+                    .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
+                    .easing(TWEEN.Easing.Cubic.Out)
                     .onUpdate(() => {
                         material.uniforms.uMorph.value = animData.morph;
                         material.uniforms.uGridSpacing.value = animData.spacing;
@@ -1054,20 +1120,38 @@
                     })
                     .start();
             } else if (newCount < prevCount) {
-                // SHRINK: smoothly merge/coalesce stars together, then compact GPU buffer seamlessly
+                // SHRINK: surviving stars stay in place while extra stars merge straight back into their parent
                 const mergeTargetPos = new Float32Array(prevCount * 3);
                 const mergeTargetCol = new Float32Array(prevCount * 3);
 
-                for (let i = 0; i < prevCount; i++) {
-                    const dstIdx = mapParticleIndex(i, prevCount, newCount, prevCols, prevRows, imageCols, imageRows);
-                    const i3 = i * 3;
-                    const d3 = dstIdx * 3;
-                    mergeTargetPos[i3] = targetState.positions[d3];
-                    mergeTargetPos[i3 + 1] = targetState.positions[d3 + 1];
-                    mergeTargetPos[i3 + 2] = targetState.positions[d3 + 2];
-                    mergeTargetCol[i3] = targetState.colors[d3];
-                    mergeTargetCol[i3 + 1] = targetState.colors[d3 + 1];
-                    mergeTargetCol[i3 + 2] = targetState.colors[d3 + 2];
+                if (currentShape === 'galaxy' || currentShape === 'face') {
+                    // Surviving stars stay completely still
+                    mergeTargetPos.set(targetState.positions, 0);
+                    mergeTargetCol.set(targetState.colors, 0);
+                    // Extra stars glide directly back into their parent star
+                    for (let i = newCount; i < prevCount; i++) {
+                        const p = i % BASE_PARTICLES;
+                        const i3 = i * 3;
+                        const p3 = p * 3;
+                        mergeTargetPos[i3] = targetState.positions[p3];
+                        mergeTargetPos[i3 + 1] = targetState.positions[p3 + 1];
+                        mergeTargetPos[i3 + 2] = targetState.positions[p3 + 2];
+                        mergeTargetCol[i3] = targetState.colors[p3];
+                        mergeTargetCol[i3 + 1] = targetState.colors[p3 + 1];
+                        mergeTargetCol[i3 + 2] = targetState.colors[p3 + 2];
+                    }
+                } else {
+                    for (let i = 0; i < prevCount; i++) {
+                        const dstIdx = mapParticleIndex(i, prevCount, newCount, prevCols, prevRows, imageCols, imageRows);
+                        const i3 = i * 3;
+                        const d3 = dstIdx * 3;
+                        mergeTargetPos[i3] = targetState.positions[d3];
+                        mergeTargetPos[i3 + 1] = targetState.positions[d3 + 1];
+                        mergeTargetPos[i3 + 2] = targetState.positions[d3 + 2];
+                        mergeTargetCol[i3] = targetState.colors[d3];
+                        mergeTargetCol[i3 + 1] = targetState.colors[d3 + 1];
+                        mergeTargetCol[i3 + 2] = targetState.colors[d3 + 2];
+                    }
                 }
 
                 const posAttr = geometry.attributes.position;
@@ -1089,7 +1173,7 @@
                 const animData = { morph: 0, spacing: prevSpacing, alpha: prevAlpha };
 
                 new TWEEN.Tween(animData)
-                    .to({ morph: 1, spacing: targetState.spacing, alpha: endMergedAlpha }, 1100)
+                    .to({ morph: 1, spacing: targetState.spacing, alpha: endMergedAlpha }, 1000)
                     .easing(TWEEN.Easing.Cubic.InOut)
                     .onUpdate(() => {
                         material.uniforms.uMorph.value = animData.morph;
