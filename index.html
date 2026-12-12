@@ -833,13 +833,17 @@
                                     shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
                                 }
 
-                                // Gentle shadow taper only on near-black pixels
+                                // Gentle shadow taper only on near-black pixels + saturation boost for vivid star colors
                                 const lum = lumMap[idx];
                                 const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
+                                const sat = 1.45;
+                                const sr = lum + (r - lum) * sat;
+                                const sg = lum + (g - lum) * sat;
+                                const sb = lum + (b - lum) * sat;
 
-                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r * shade * shadowFade));
-                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g * shade * shadowFade));
-                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b * shade * shadowFade));
+                                colorsImage[idx * 3] = Math.max(0, Math.min(1, sr * shade * shadowFade));
+                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, sg * shade * shadowFade));
+                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
                             }
                         }
                     } catch (securityError) {
