@@ -579,7 +579,8 @@
                     uDotCoverage: { value: 1.25 },
                     uPixelRatio: { value: renderer.getPixelRatio() },
                     uViewportHeight: { value: window.innerHeight },
-                    uDepthDiscard: { value: 0.0 }
+                    uDepthDiscard: { value: 0.0 },
+                    uTime: { value: 0.0 }
                 },
                 vertexShader: `
                     attribute vec3 aTargetPos;
@@ -592,8 +593,10 @@
                     uniform float uDotCoverage;
                     uniform float uPixelRatio;
                     uniform float uViewportHeight;
+                    uniform float uTime;
 
                     varying vec3 vColor;
+                    varying float vSparkle;
 
                     void main() {
                         vec3 pos = mix(position, aTargetPos, uMorph);
@@ -609,6 +612,9 @@
                         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
                         gl_Position = projectionMatrix * mvPosition;
 
+                        // Gentle starlight shimmer per particle
+                        vSparkle = 0.78 + 0.22 * sin(uTime * 2.8 + aScale * 55.0 + pos.x * 0.9 + pos.y * 0.9);
+
                         float dist = max(-mvPosition.z, 0.1);
                         float galaxySize = (13.0 * aScale) * (15.0 / dist) * (0.75 * uPixelRatio);
 
@@ -623,6 +629,7 @@
                     uniform float uCrisp;
                     uniform float uDepthDiscard;
                     varying vec3 vColor;
+                    varying float vSparkle;
 
                     void main() {
                         vec2 uv = gl_PointCoord * 2.0 - 1.0;
@@ -634,22 +641,30 @@
                         // Galaxy: soft radial glow
                         float softAlpha = pow(1.0 - r, 1.5) * 0.75;
 
-                        // Face & Image: raycasted 3D sphere shading per individual particle
+                        // Face & Image: shiny 3D luminous star-orb per individual particle
                         float nz = sqrt(max(0.0, 1.0 - r2));
                         vec3 normal = vec3(uv.x, -uv.y, nz);
                         vec3 lightDir = normalize(vec3(0.45, 0.55, 0.75));
                         float diffuse = max(dot(normal, lightDir), 0.0);
                         vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-                        float spec = pow(max(dot(normal, halfVec), 0.0), 28.0);
-                        float rim = pow(1.0 - nz, 2.4);
 
-                        vec3 sphereColor = vColor * (0.30 + 0.80 * diffuse) + vec3(0.32) * spec + vColor * 0.22 * rim;
-                        float sphereAlpha = smoothstep(1.0, 0.84, r);
+                        // Glossy starlight specular + crisp pinpoint glint
+                        float spec = pow(max(dot(normal, halfVec), 0.0), 36.0) * 0.75;
+                        float glint = pow(max(dot(normal, halfVec), 0.0), 120.0) * 0.65;
+                        // Inner starlight core glow + luminous colored Fresnel rim
+                        float coreGlow = pow(nz, 2.2) * 0.35;
+                        float rim = pow(1.0 - nz, 2.2) * 0.45;
 
-                        vec3 finalColor = mix(vColor, sphereColor, uCrisp);
+                        vec3 starOrbColor =
+                            vColor * (0.48 + 0.68 * diffuse + coreGlow + rim) +
+                            mix(vColor, vec3(1.0), 0.75) * (spec + glint) * vSparkle;
+
+                        float sphereAlpha = smoothstep(1.0, 0.76, r);
+
+                        vec3 finalColor = mix(vColor, starOrbColor, uCrisp);
                         float alpha = mix(softAlpha, sphereAlpha, uCrisp);
 
-                        if (uDepthDiscard > 0.5 && alpha < 0.35) discard;
+                        if (uDepthDiscard > 0.5 && alpha < 0.30) discard;
 
                         gl_FragColor = vec4(finalColor, alpha);
                     }
@@ -948,6 +963,10 @@
         function animate() {
             requestAnimationFrame(animate);
             TWEEN.update();
+
+            if (material && material.uniforms) {
+                material.uniforms.uTime.value = performance.now() * 0.001;
+            }
 
             if (!isDragging) {
                 if (currentShape === 'galaxy') {
