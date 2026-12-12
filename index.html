@@ -279,6 +279,7 @@
         // Master hierarchical particle pools (0..400k base, 400k..800k & 800k..1.2M local splits)
         let masterGalaxyPos = null;
         let masterGalaxyCol = null;
+        let masterGalaxyParent = null;
         let masterFacePos = null;
         let masterFaceCol = null;
 
@@ -353,13 +354,18 @@
             if (!masterGalaxyPos) {
                 masterGalaxyPos = new Float32Array(MAX_PARTICLES * 3);
                 masterGalaxyCol = new Float32Array(MAX_PARTICLES * 3);
+                masterGalaxyParent = new Uint32Array(MAX_PARTICLES);
 
                 const tempColor = new THREE.Color();
+                const baseRadii = new Float32Array(BASE_PARTICLES);
 
-                // Generate base 400,000 galaxy stars
+                // Generate base 400,000 galaxy stars (sqrt-like radial spread keeps the center clear and uncluttered)
                 for (let i = 0; i < BASE_PARTICLES; i++) {
                     const i3 = i * 3;
-                    const radius = Math.random() * config.galaxySize;
+                    const radius = Math.pow(Math.random(), 0.65) * config.galaxySize;
+                    baseRadii[i] = radius;
+                    masterGalaxyParent[i] = i;
+
                     const spinAngle = radius * config.spin;
                     const branchAngle = (i % config.arms) / config.arms * Math.PI * 2;
 
@@ -374,13 +380,15 @@
                     const normalizedRadius = radius / config.galaxySize;
                     let r, g, b;
 
-                    if (normalizedRadius < 0.20) {
-                        const t = normalizedRadius / 0.20;
+                    if (normalizedRadius < 0.22) {
+                        const t = normalizedRadius / 0.22;
                         tempColor.setHSL(Math.random(), 1.0, 0.65);
 
-                        const coreR = 1.0;
-                        const coreG = 0.90 - t * 0.30;
-                        const coreB = 0.70 - t * 0.55;
+                        // Keep core warm and clear without blowing out to solid white
+                        const coreDim = 0.42 + 0.58 * t;
+                        const coreR = 1.0 * coreDim;
+                        const coreG = (0.86 - t * 0.26) * coreDim;
+                        const coreB = (0.62 - t * 0.48) * coreDim;
 
                         r = coreR + (tempColor.r - coreR) * t;
                         g = coreG + (tempColor.g - coreG) * t;
@@ -397,23 +405,35 @@
                     masterGalaxyCol[i3 + 2] = b;
                 }
 
-                // Generate child stars (400k..1.2M) as local splits right beside their parent star
+                // Collect body/arm parent candidates (outside the inner core) weighted toward outer arms
+                const bodyParents = [];
+                for (let i = 0; i < BASE_PARTICLES; i++) {
+                    const normR = baseRadii[i] / config.galaxySize;
+                    if (normR >= 0.25 && Math.random() < Math.pow(normR, 0.8)) {
+                        bodyParents.push(i);
+                    }
+                }
+
+                // Generate child stars (400k..1.2M) spread across the spiral arm body so the center stays clear
                 for (let i = BASE_PARTICLES; i < MAX_PARTICLES; i++) {
-                    const p = i % BASE_PARTICLES;
+                    const p = bodyParents[Math.floor(Math.random() * bodyParents.length)];
+                    masterGalaxyParent[i] = p;
+
                     const i3 = i * 3;
                     const p3 = p * 3;
+                    const normR = baseRadii[p] / config.galaxySize;
 
                     const theta = Math.random() * Math.PI * 2;
                     const phi = Math.acos(2 * Math.random() - 1);
-                    const dist = 0.35 + Math.random() * 1.15;
+                    const dist = (0.5 + Math.random() * 1.8) * (0.6 + normR * 0.9);
 
                     masterGalaxyPos[i3] = masterGalaxyPos[p3] + dist * Math.sin(phi) * Math.cos(theta);
-                    masterGalaxyPos[i3 + 1] = masterGalaxyPos[p3 + 1] + dist * Math.cos(phi) * 0.6;
+                    masterGalaxyPos[i3 + 1] = masterGalaxyPos[p3 + 1] + dist * Math.cos(phi) * 0.55;
                     masterGalaxyPos[i3 + 2] = masterGalaxyPos[p3 + 2] + dist * Math.sin(phi) * Math.sin(theta);
 
-                    masterGalaxyCol[i3] = Math.min(1, Math.max(0, masterGalaxyCol[p3] + (Math.random() - 0.5) * 0.12));
-                    masterGalaxyCol[i3 + 1] = Math.min(1, Math.max(0, masterGalaxyCol[p3 + 1] + (Math.random() - 0.5) * 0.12));
-                    masterGalaxyCol[i3 + 2] = Math.min(1, Math.max(0, masterGalaxyCol[p3 + 2] + (Math.random() - 0.5) * 0.12));
+                    masterGalaxyCol[i3] = Math.min(1, Math.max(0, masterGalaxyCol[p3] + (Math.random() - 0.5) * 0.14));
+                    masterGalaxyCol[i3 + 1] = Math.min(1, Math.max(0, masterGalaxyCol[p3 + 1] + (Math.random() - 0.5) * 0.14));
+                    masterGalaxyCol[i3 + 2] = Math.min(1, Math.max(0, masterGalaxyCol[p3 + 2] + (Math.random() - 0.5) * 0.14));
                 }
             }
 
@@ -974,13 +994,14 @@
                     alpha: 0.32
                 };
             }
+            const galaxyAlpha = config.particleCount >= 1200000 ? 0.45 : (config.particleCount >= 800000 ? 0.56 : 0.72);
             return {
                 positions: positionsGalaxy,
                 colors: colorsGalaxy,
                 crisp: 0.0,
                 spacing: 0.1,
                 coverage: 1.35,
-                alpha: 0.75
+                alpha: galaxyAlpha
             };
         }
 
@@ -1090,7 +1111,7 @@
                     startCol.set(baked.colors, 0);
                     // New particles start at their exact parent star's position and separate locally
                     for (let i = prevCount; i < newCount; i++) {
-                        const p = i % BASE_PARTICLES;
+                        const p = currentShape === 'galaxy' ? masterGalaxyParent[i] : (i % BASE_PARTICLES);
                         const i3 = i * 3;
                         const p3 = p * 3;
                         startPos[i3] = baked.positions[p3];
@@ -1148,7 +1169,7 @@
                     mergeTargetCol.set(targetState.colors, 0);
                     // Extra stars glide directly back into their parent star
                     for (let i = newCount; i < prevCount; i++) {
-                        const p = i % BASE_PARTICLES;
+                        const p = currentShape === 'galaxy' ? masterGalaxyParent[i] : (i % BASE_PARTICLES);
                         const i3 = i * 3;
                         const p3 = p * 3;
                         mergeTargetPos[i3] = targetState.positions[p3];
