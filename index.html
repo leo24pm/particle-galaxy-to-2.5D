@@ -97,13 +97,30 @@
             justify-content: flex-end;
             align-items: center;
         }
-        #particle-count-label {
-            color: rgba(255, 255, 255, 0.65);
-            font-size: 0.75rem;
+        .count-group {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+        .count-label {
+            color: rgba(255, 255, 255, 0.55);
+            font-size: 0.72rem;
             letter-spacing: 0.8px;
             text-transform: uppercase;
-            margin-right: 4px;
+            margin-right: 2px;
             pointer-events: none;
+        }
+        .count-btn {
+            padding: 6px 12px;
+            font-size: 0.72rem;
+            letter-spacing: 0.5px;
+        }
+        .count-btn.active {
+            background: rgba(255, 255, 255, 0.3);
+            border-color: white;
+            box-shadow: 0 0 10px rgba(150, 220, 255, 0.35);
         }
         @media (max-width: 600px) {
             .button-container {
@@ -113,6 +130,10 @@
             button {
                 padding: 9px 14px;
                 font-size: 0.75rem;
+            }
+            .count-btn {
+                padding: 5px 10px;
+                font-size: 0.7rem;
             }
         }
         button {
@@ -197,10 +218,15 @@
     <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 2px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
+        <div class="count-group">
+            <span class="count-label">Particles</span>
+            <button class="count-btn" data-count="400000" onclick="setParticleCount(400000)">400,000</button>
+            <button class="count-btn" data-count="800000" onclick="setParticleCount(800000)">800,000</button>
+            <button class="count-btn active" data-count="1200000" onclick="setParticleCount(1200000)">1,200,000</button>
+        </div>
         <input type="file" id="image-upload" accept="image/*" style="display:none">
         <div class="btn-group">
-            <span id="particle-count-label"></span>
             <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="morphTo('face')">Image</button>
@@ -216,9 +242,8 @@
 
     <script>
         // Main Configuration
-        const isMobile = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
         const config = {
-            particleCount: isMobile ? 600000 : 1200000,
+            particleCount: 1200000,
             galaxySize: 50,
             arms: 3,
             spin: 1,
@@ -237,7 +262,6 @@
         let positionsGalaxy = [];
         let positionsFace = [];
         let positionsImage = []; // Dynamic
-        let currentPositions = [];
 
         // Color storage for morphing
         let colorsGalaxy = [];
@@ -247,15 +271,12 @@
         // Animation state
         let currentShape = 'galaxy';
         let imageLoaded = false;
+        let lastLoadedImg = null;
         let imageGridSpacing = 0.1;
 
         // Initialize the scene
         function init() {
             const container = document.getElementById('canvas-container');
-            const countLabel = document.getElementById('particle-count-label');
-            if (countLabel) {
-                countLabel.textContent = `${config.particleCount.toLocaleString()} particles`;
-            }
 
             // 1. Scene Setup
             scene = new THREE.Scene();
@@ -717,146 +738,194 @@
             reader.onload = (event) => {
                 const img = new Image();
                 img.onload = () => {
-                    const ratio = img.width / img.height;
-
-                    let rows = Math.floor(Math.sqrt(config.particleCount / ratio));
-                    let cols = Math.floor(rows * ratio);
-
-                    if (rows * cols > config.particleCount) {
-                        rows = Math.floor(config.particleCount / cols);
-                    }
-                    if (rows < 1) rows = 1;
-                    if (cols < 1) cols = 1;
-
-                    calculatePlanePositions(cols, rows, ratio);
-
-                    const canvas = document.createElement('canvas');
-                    const ctx = canvas.getContext('2d');
-                    canvas.width = cols;
-                    canvas.height = rows;
-
-                    // High-quality downsampling for maximum detail preservation
-                    ctx.imageSmoothingEnabled = true;
-                    ctx.imageSmoothingQuality = 'high';
-                    ctx.drawImage(img, 0, 0, cols, rows);
-
-                    try {
-                        const imageData = ctx.getImageData(0, 0, cols, rows);
-                        const data = imageData.data;
-
-                        colorsImage = new Float32Array(config.particleCount * 3);
-                        const sharpen = 0.08; // Gentle unsharp mask for crisp edges without amplifying grain
-                        const totalPixels = Math.min(rows * cols, config.particleCount);
-
-                        // 1. Build luminance buffer for smooth 3D depth relief
-                        const lumMap = new Float32Array(rows * cols);
-                        for (let i = 0; i < totalPixels; i++) {
-                            const i4 = i * 4;
-                            lumMap[i] = (0.2126 * data[i4] + 0.7152 * data[i4 + 1] + 0.0722 * data[i4 + 2]) / 255;
-                        }
-
-                        // 2. Two-pass separable box blur for smooth, organic 3D surface (no jagged spikes)
-                        const tempMap = new Float32Array(rows * cols);
-                        const depthMap = new Float32Array(rows * cols);
-                        const blurR = 2;
-                        for (let pass = 0; pass < 2; pass++) {
-                            const src = pass === 0 ? lumMap : depthMap;
-                            // Horizontal pass
-                            for (let row = 0; row < rows; row++) {
-                                const rowOff = row * cols;
-                                for (let col = 0; col < cols; col++) {
-                                    let sum = 0, cnt = 0;
-                                    const c0 = Math.max(0, col - blurR);
-                                    const c1 = Math.min(cols - 1, col + blurR);
-                                    for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
-                                    tempMap[rowOff + col] = sum / cnt;
-                                }
-                            }
-                            // Vertical pass
-                            for (let row = 0; row < rows; row++) {
-                                const r0 = Math.max(0, row - blurR);
-                                const r1 = Math.min(rows - 1, row + blurR);
-                                for (let col = 0; col < cols; col++) {
-                                    let sum = 0, cnt = 0;
-                                    for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
-                                    depthMap[row * cols + col] = sum / cnt;
-                                }
-                            }
-                        }
-
-                        // 3. Apply colors, subtle 3D relief shading, and Z-depth displacement
-                        const depthAmplitude = 7.5;
-                        for (let row = 0; row < rows; row++) {
-                            const v = row / (rows - 1 || 1);
-                            const dv = v - 0.5;
-                            for (let col = 0; col < cols; col++) {
-                                const idx = row * cols + col;
-                                if (idx >= config.particleCount) break;
-
-                                const u = col / (cols - 1 || 1);
-                                const du = u - 0.5;
-
-                                const i4 = idx * 4;
-                                let r = data[i4] / 255;
-                                let g = data[i4 + 1] / 255;
-                                let b = data[i4 + 2] / 255;
-
-                                // Apply 5-tap unsharp mask on interior pixels
-                                if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
-                                    const l = (idx - 1) * 4;
-                                    const ri = (idx + 1) * 4;
-                                    const up = (idx - cols) * 4;
-                                    const dn = (idx + cols) * 4;
-
-                                    const lapR = 4 * r - (data[l] + data[ri] + data[up] + data[dn]) / 255;
-                                    const lapG = 4 * g - (data[l + 1] + data[ri + 1] + data[up + 1] + data[dn + 1]) / 255;
-                                    const lapB = 4 * b - (data[l + 2] + data[ri + 2] + data[up + 2] + data[dn + 2]) / 255;
-
-                                    r += lapR * sharpen;
-                                    g += lapG * sharpen;
-                                    b += lapB * sharpen;
-                                }
-
-                                // 3D relief Z: smooth luminance height + gentle curved dome + volumetric thickness
-                                const dome = (1.0 - 2.0 * (du * du + dv * dv)) * 2.4;
-                                const relief = (depthMap[idx] - 0.5) * depthAmplitude;
-                                positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.75;
-
-                                // Subtle slope shading from depth gradient so 3D form pops
-                                let shade = 1.0;
-                                if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
-                                    const dx = depthMap[idx + 1] - depthMap[idx - 1];
-                                    const dy = depthMap[idx + cols] - depthMap[idx - cols];
-                                    shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
-                                }
-
-                                // Gentle shadow taper only on near-black pixels + saturation boost for vivid star colors
-                                const lum = lumMap[idx];
-                                const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
-                                const sat = 1.45;
-                                const sr = lum + (r - lum) * sat;
-                                const sg = lum + (g - lum) * sat;
-                                const sb = lum + (b - lum) * sat;
-
-                                colorsImage[idx * 3] = Math.max(0, Math.min(1, sr * shade * shadowFade));
-                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, sg * shade * shadowFade));
-                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
-                            }
-                        }
-                    } catch (securityError) {
-                        console.warn("CORS Security constraint active on local file:// origin. Using dynamic fallback colors.");
-                        generateProceduralColors(cols, rows);
-                        showToast();
-                    }
-
-                    imageLoaded = true;
-                    document.getElementById('btn-image').style.display = 'inline-block';
-                    morphTo('image');
+                    lastLoadedImg = img;
+                    buildImageFromElement(img, true);
                 };
                 img.src = event.target.result;
             };
             reader.readAsDataURL(file);
         }
+
+        function buildImageFromElement(img, shouldMorph) {
+            const ratio = img.width / img.height;
+
+            let rows = Math.floor(Math.sqrt(config.particleCount / ratio));
+            let cols = Math.floor(rows * ratio);
+
+            if (rows * cols > config.particleCount) {
+                rows = Math.floor(config.particleCount / cols);
+            }
+            if (rows < 1) rows = 1;
+            if (cols < 1) cols = 1;
+
+            calculatePlanePositions(cols, rows, ratio);
+
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = cols;
+            canvas.height = rows;
+
+            // High-quality downsampling for maximum detail preservation
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(img, 0, 0, cols, rows);
+
+            try {
+                const imageData = ctx.getImageData(0, 0, cols, rows);
+                const data = imageData.data;
+
+                colorsImage = new Float32Array(config.particleCount * 3);
+                const sharpen = 0.08; // Gentle unsharp mask for crisp edges without amplifying grain
+                const totalPixels = Math.min(rows * cols, config.particleCount);
+
+                // 1. Build luminance buffer for smooth 3D depth relief
+                const lumMap = new Float32Array(rows * cols);
+                for (let i = 0; i < totalPixels; i++) {
+                    const i4 = i * 4;
+                    lumMap[i] = (0.2126 * data[i4] + 0.7152 * data[i4 + 1] + 0.0722 * data[i4 + 2]) / 255;
+                }
+
+                // 2. Two-pass separable box blur for smooth, organic 3D surface (no jagged spikes)
+                const tempMap = new Float32Array(rows * cols);
+                const depthMap = new Float32Array(rows * cols);
+                const blurR = 2;
+                for (let pass = 0; pass < 2; pass++) {
+                    const src = pass === 0 ? lumMap : depthMap;
+                    for (let row = 0; row < rows; row++) {
+                        const rowOff = row * cols;
+                        for (let col = 0; col < cols; col++) {
+                            let sum = 0, cnt = 0;
+                            const c0 = Math.max(0, col - blurR);
+                            const c1 = Math.min(cols - 1, col + blurR);
+                            for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
+                            tempMap[rowOff + col] = sum / cnt;
+                        }
+                    }
+                    for (let row = 0; row < rows; row++) {
+                        const r0 = Math.max(0, row - blurR);
+                        const r1 = Math.min(rows - 1, row + blurR);
+                        for (let col = 0; col < cols; col++) {
+                            let sum = 0, cnt = 0;
+                            for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
+                            depthMap[row * cols + col] = sum / cnt;
+                        }
+                    }
+                }
+
+                // 3. Apply colors, subtle 3D relief shading, and Z-depth displacement
+                const depthAmplitude = 7.5;
+                for (let row = 0; row < rows; row++) {
+                    const v = row / (rows - 1 || 1);
+                    const dv = v - 0.5;
+                    for (let col = 0; col < cols; col++) {
+                        const idx = row * cols + col;
+                        if (idx >= config.particleCount) break;
+
+                        const u = col / (cols - 1 || 1);
+                        const du = u - 0.5;
+
+                        const i4 = idx * 4;
+                        let r = data[i4] / 255;
+                        let g = data[i4 + 1] / 255;
+                        let b = data[i4 + 2] / 255;
+
+                        if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
+                            const l = (idx - 1) * 4;
+                            const ri = (idx + 1) * 4;
+                            const up = (idx - cols) * 4;
+                            const dn = (idx + cols) * 4;
+
+                            const lapR = 4 * r - (data[l] + data[ri] + data[up] + data[dn]) / 255;
+                            const lapG = 4 * g - (data[l + 1] + data[ri + 1] + data[up + 1] + data[dn + 1]) / 255;
+                            const lapB = 4 * b - (data[l + 2] + data[ri + 2] + data[up + 2] + data[dn + 2]) / 255;
+
+                            r += lapR * sharpen;
+                            g += lapG * sharpen;
+                            b += lapB * sharpen;
+                        }
+
+                        const dome = (1.0 - 2.0 * (du * du + dv * dv)) * 2.4;
+                        const relief = (depthMap[idx] - 0.5) * depthAmplitude;
+                        positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.75;
+
+                        let shade = 1.0;
+                        if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
+                            const dx = depthMap[idx + 1] - depthMap[idx - 1];
+                            const dy = depthMap[idx + cols] - depthMap[idx - cols];
+                            shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
+                        }
+
+                        const lum = lumMap[idx];
+                        const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
+                        const sat = 1.45;
+                        const sr = lum + (r - lum) * sat;
+                        const sg = lum + (g - lum) * sat;
+                        const sb = lum + (b - lum) * sat;
+
+                        colorsImage[idx * 3] = Math.max(0, Math.min(1, sr * shade * shadowFade));
+                        colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, sg * shade * shadowFade));
+                        colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
+                    }
+                }
+            } catch (securityError) {
+                console.warn("CORS Security constraint active on local file:// origin. Using dynamic fallback colors.");
+                generateProceduralColors(cols, rows);
+                showToast();
+            }
+
+            imageLoaded = true;
+            document.getElementById('btn-image').style.display = 'inline-block';
+            if (shouldMorph) {
+                morphTo('image');
+            }
+        }
+
+        window.setParticleCount = function(count) {
+            if (count === config.particleCount) return;
+
+            TWEEN.removeAll();
+            config.particleCount = count;
+
+            document.querySelectorAll('.count-btn').forEach(btn => {
+                btn.classList.toggle('active', Number(btn.dataset.count) === count);
+            });
+
+            calculateGalaxyPositions();
+            calculateFacePositions();
+
+            if (imageLoaded && lastLoadedImg) {
+                buildImageFromElement(lastLoadedImg, false);
+            } else {
+                const dim = Math.floor(Math.sqrt(config.particleCount));
+                calculatePlanePositions(dim, dim, 1);
+            }
+
+            let activePos = positionsGalaxy;
+            let activeCol = colorsGalaxy;
+            if (currentShape === 'face') {
+                activePos = positionsFace;
+                activeCol = colorsFace;
+            } else if (currentShape === 'image' && imageLoaded) {
+                activePos = positionsImage;
+                activeCol = colorsImage;
+                material.uniforms.uGridSpacing.value = imageGridSpacing;
+            }
+
+            const newGeometry = new THREE.BufferGeometry();
+            newGeometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(activePos), 3));
+            newGeometry.setAttribute('aTargetPos', new THREE.BufferAttribute(Float32Array.from(activePos), 3));
+            newGeometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(activeCol), 3));
+            newGeometry.setAttribute('aTargetColor', new THREE.BufferAttribute(Float32Array.from(activeCol), 3));
+
+            const scales = new Float32Array(config.particleCount);
+            for (let i = 0; i < config.particleCount; i++) scales[i] = Math.random();
+            newGeometry.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+
+            geometry.dispose();
+            geometry = newGeometry;
+            points.geometry = geometry;
+            material.uniforms.uMorph.value = 1.0;
+        };
 
         function showToast() {
             document.getElementById('warning-toast').classList.add('show');
