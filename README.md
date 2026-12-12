@@ -1,6 +1,6 @@
 # Particle to Image
 
-## Try It Live (No Download Needed)
+## Try Live
 Open the interactive web app directly in your browser:
 **https://leo24pm.github.io/particle-to-image/**
 
