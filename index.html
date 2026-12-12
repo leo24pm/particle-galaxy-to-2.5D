@@ -34,7 +34,7 @@
             position: absolute;
             top: 20px;
             left: 50%;
-            transform: translateX(-50%) translateY(-150px);
+            transform: translateX(-50%) translateY(calc(-100% - 40px));
             background: rgba(255, 120, 120, 0.15);
             border: 1px solid rgba(255, 100, 100, 0.4);
             color: #ffd2d2;
@@ -44,16 +44,23 @@
             z-index: 100;
             backdrop-filter: blur(10px);
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-            transition: transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-            pointer-events: auto;
+            transition: transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.3s ease, visibility 0.3s ease;
+            pointer-events: none;
+            opacity: 0;
+            visibility: hidden;
             display: flex;
             align-items: center;
             gap: 12px;
-            max-width: 90%;
+            width: max-content;
+            max-width: calc(100vw - 32px);
+            box-sizing: border-box;
             text-align: center;
         }
         #warning-toast.show {
             transform: translateX(-50%) translateY(0);
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
         }
         #warning-toast button {
             background: rgba(255, 255, 255, 0.2);
@@ -66,6 +73,7 @@
             text-transform: uppercase;
             font-weight: bold;
             transition: background 0.2s;
+            flex-shrink: 0;
         }
         #warning-toast button:hover {
             background: rgba(255, 255, 255, 0.4);
