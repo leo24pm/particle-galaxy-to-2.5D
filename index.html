@@ -122,10 +122,23 @@
             border-color: white;
             box-shadow: 0 0 10px rgba(150, 220, 255, 0.35);
         }
+        .spin-control {
+            position: absolute;
+            bottom: 30px;
+            left: 30px;
+            z-index: 20;
+        }
         @media (max-width: 600px) {
             .button-container {
                 right: 16px;
-                bottom: 48px;
+                bottom: 64px;
+            }
+            .spin-control {
+                left: 16px;
+                bottom: 16px;
+            }
+            .controls-hint {
+                display: none;
             }
             button {
                 padding: 9px 14px;
@@ -233,6 +246,10 @@
         </div>
     </div>
 
+    <div class="spin-control">
+        <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause Spin</button>
+    </div>
+
     <div class="controls-hint">
         Click & Drag to Rotate • Scroll to Zoom
     </div>
@@ -282,6 +299,7 @@
         let imageGridSpacing = 0.1;
         let imageCols = 1;
         let imageRows = 1;
+        let isSpinPaused = false;
 
         // Initialize the scene
         function init() {
@@ -1278,6 +1296,17 @@
                 .start();
         };
 
+        window.toggleSpin = function() {
+            isSpinPaused = !isSpinPaused;
+            if (isSpinPaused) {
+                rotationSpeed = { x: 0, y: 0 };
+            }
+            const btn = document.getElementById('btn-spin-toggle');
+            if (btn) {
+                btn.textContent = isSpinPaused ? '▶ Play Spin' : '❚❚ Pause Spin';
+            }
+        };
+
         function animate() {
             requestAnimationFrame(animate);
             TWEEN.update();
@@ -1286,7 +1315,7 @@
                 material.uniforms.uTime.value = performance.now() * 0.001;
             }
 
-            if (!isDragging) {
+            if (!isDragging && !isSpinPaused) {
                 if (currentShape === 'galaxy') {
                     points.rotation.y += 0.001;
                 }
