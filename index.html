@@ -218,15 +218,14 @@
     <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 2px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
-        <div class="count-group">
-            <span class="count-label">Particles</span>
-            <button class="count-btn" data-count="400000" onclick="setParticleCount(400000)">400,000</button>
-            <button class="count-btn" data-count="800000" onclick="setParticleCount(800000)">800,000</button>
-            <button class="count-btn active" data-count="1200000" onclick="setParticleCount(1200000)">1,200,000</button>
-        </div>
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
         <input type="file" id="image-upload" accept="image/*" style="display:none">
         <div class="btn-group">
+            <div class="count-group">
+                <button class="count-btn active" data-count="400000" onclick="setParticleCount(400000)">400,000</button>
+                <button class="count-btn" data-count="800000" onclick="setParticleCount(800000)">800,000</button>
+                <button class="count-btn" data-count="1200000" onclick="setParticleCount(1200000)">1,200,000</button>
+            </div>
             <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="morphTo('face')">Image</button>
@@ -243,7 +242,7 @@
     <script>
         // Main Configuration
         const config = {
-            particleCount: 1200000,
+            particleCount: 400000,
             galaxySize: 50,
             arms: 3,
             spin: 1,
