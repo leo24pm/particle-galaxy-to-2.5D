@@ -620,8 +620,8 @@
 
                         // Constructed Image & Face: galaxy-style varied star sizes scaled to grid & camera distance
                         float pxPerUnit = (uViewportHeight * uPixelRatio) / (1.53465 * dist);
-                        float starVar = 0.45 + 1.15 * pow(aScale, 1.4);
-                        float starSize = max(uGridSpacing * pxPerUnit * uDotCoverage * starVar, 1.25 * uPixelRatio);
+                        float starVar = 0.55 + 1.15 * pow(aScale, 1.35);
+                        float starSize = max(uGridSpacing * pxPerUnit * uDotCoverage * starVar, 1.4 * uPixelRatio);
 
                         gl_PointSize = mix(galaxySize, starSize, uCrisp);
                     }
@@ -640,9 +640,9 @@
                         float r = sqrt(r2);
 
                         // Luminous galaxy star glow with bright white-hot core fading smoothly into space
-                        float glow = pow(1.0 - r, mix(1.5, 1.9, uCrisp));
-                        float hotCore = pow(1.0 - r, 5.0) * 0.45;
-                        vec3 starColor = vColor + vec3(hotCore);
+                        float glow = pow(1.0 - r, 1.45);
+                        float hotCore = pow(1.0 - r, 4.5) * 0.45;
+                        vec3 starColor = vColor + vec3(hotCore) * vColor;
 
                         gl_FragColor = vec4(starColor, glow * uAlphaScale * vSparkle);
                     }
@@ -819,13 +819,14 @@
                                     shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
                                 }
 
-                                // Gentle shadow taper so dark backgrounds stay deep space under additive star glow
+                                // Gentle shadow taper only on near-black pixels + slight brightness boost for vibrant starlight
                                 const lum = lumMap[idx];
-                                const shadowFade = lum < 0.14 ? Math.pow(lum / 0.14, 1.8) : 1.0;
+                                const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
+                                const boost = 1.25;
 
-                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r * shade * shadowFade));
-                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g * shade * shadowFade));
-                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b * shade * shadowFade));
+                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r * shade * shadowFade * boost));
+                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g * shade * shadowFade * boost));
+                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b * shade * shadowFade * boost));
                             }
                         }
                     } catch (securityError) {
@@ -866,15 +867,15 @@
                 targetColors = colorsFace;
                 targetCrisp = 1.0;
                 targetSpacing = 0.13;
-                targetCoverage = 1.35;
-                targetAlpha = 0.40;
+                targetCoverage = 1.75;
+                targetAlpha = 0.82;
             } else if (shape === 'image') {
                 targetPositions = positionsImage;
                 targetColors = colorsImage;
                 targetCrisp = 1.0;
                 targetSpacing = imageGridSpacing;
-                targetCoverage = 1.45;
-                targetAlpha = 0.44;
+                targetCoverage = 1.95;
+                targetAlpha = 0.95;
             } else {
                 targetPositions = positionsGalaxy;
                 targetColors = colorsGalaxy;
