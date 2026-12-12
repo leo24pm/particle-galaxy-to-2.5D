@@ -206,8 +206,9 @@
 
     <script>
         // Main Configuration
+        const isMobile = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
         const config = {
-            particleCount: 150000,
+            particleCount: isMobile ? 180000 : 300000,
             galaxySize: 50,
             arms: 3,
             spin: 1,
@@ -229,11 +230,13 @@
 
         // Color storage for morphing
         let colorsGalaxy = [];
+        let colorsFace = [];
         let colorsImage = [];
 
         // Animation state
         let currentShape = 'galaxy';
         let imageLoaded = false;
+        let imageGridSpacing = 0.1;
 
         // Initialize the scene
         function init() {
@@ -339,46 +342,151 @@
 
         function calculateFacePositions() {
             positionsFace = new Float32Array(config.particleCount * 3);
-            const faceRadius = 12;
+            colorsFace = new Float32Array(config.particleCount * 3);
+
+            const rx = 11.2, ry = 14.2, rz = 10.6;
+
+            // Helper to compute head surface Z for front features (x, y)
+            function headSurfaceZ(x, y) {
+                const ny = y / ry;
+                const jawTaper = ny < 0 ? 1.0 + ny * 0.24 : 1.0 - ny * 0.04;
+                const nx = x / (rx * jawTaper);
+                const val = 1.0 - nx * nx - ny * ny;
+                return val > 0 ? Math.sqrt(val) * rz : 0;
+            }
 
             for (let i = 0; i < config.particleCount; i++) {
                 const i3 = i * 3;
-                let x, y, z;
-
+                let x, y, z, r, g, b;
                 const rand = Math.random();
 
-                if (rand < 0.08) { // Left Eye
-                    const r = Math.random() * 2;
-                    const theta = Math.random() * Math.PI * 2;
-                    x = -4 + r * Math.cos(theta);
-                    y = 3 + r * Math.sin(theta);
-                    z = 8 + Math.random();
-                } else if (rand < 0.16) { // Right Eye
-                    const r = Math.random() * 2;
-                    const theta = Math.random() * Math.PI * 2;
-                    x = 4 + r * Math.cos(theta);
-                    y = 3 + r * Math.sin(theta);
-                    z = 8 + Math.random();
-                } else if (rand < 0.25) { // Mouth
+                if (rand < 0.075) { // Left Eye (sclera, iris, pupil)
+                    const cx = -4.0, cy = 2.4;
                     const t = Math.random();
-                    const angle = Math.PI + (t * Math.PI);
-                    const r = 6;
-                    x = Math.cos(angle) * r;
-                    y = Math.sin(angle) * r * 0.6 - 2;
-                    z = 8 + Math.random();
-                } else { // Head
+                    const theta = Math.random() * Math.PI * 2;
+                    if (t < 0.22) { // Pupil
+                        const rad = Math.sqrt(Math.random()) * 0.55;
+                        x = cx + rad * Math.cos(theta);
+                        y = cy + rad * Math.sin(theta) * 0.85;
+                        z = headSurfaceZ(x, y) + 0.55;
+                        r = 0.06; g = 0.08; b = 0.14;
+                    } else if (t < 0.58) { // Iris
+                        const rad = 0.55 + Math.sqrt(Math.random()) * 0.65;
+                        x = cx + rad * Math.cos(theta);
+                        y = cy + rad * Math.sin(theta) * 0.85;
+                        z = headSurfaceZ(x, y) + 0.48;
+                        r = 0.18; g = 0.78; b = 1.0;
+                    } else { // Sclera (almond shape)
+                        const rad = 1.15 + Math.sqrt(Math.random()) * 0.85;
+                        x = cx + rad * Math.cos(theta) * 1.12;
+                        y = cy + rad * Math.sin(theta) * 0.58;
+                        z = headSurfaceZ(x, y) + 0.32;
+                        r = 0.92; g = 0.96; b = 1.0;
+                    }
+                } else if (rand < 0.15) { // Right Eye
+                    const cx = 4.0, cy = 2.4;
+                    const t = Math.random();
+                    const theta = Math.random() * Math.PI * 2;
+                    if (t < 0.22) { // Pupil
+                        const rad = Math.sqrt(Math.random()) * 0.55;
+                        x = cx + rad * Math.cos(theta);
+                        y = cy + rad * Math.sin(theta) * 0.85;
+                        z = headSurfaceZ(x, y) + 0.55;
+                        r = 0.06; g = 0.08; b = 0.14;
+                    } else if (t < 0.58) { // Iris
+                        const rad = 0.55 + Math.sqrt(Math.random()) * 0.65;
+                        x = cx + rad * Math.cos(theta);
+                        y = cy + rad * Math.sin(theta) * 0.85;
+                        z = headSurfaceZ(x, y) + 0.48;
+                        r = 0.18; g = 0.78; b = 1.0;
+                    } else { // Sclera
+                        const rad = 1.15 + Math.sqrt(Math.random()) * 0.85;
+                        x = cx + rad * Math.cos(theta) * 1.12;
+                        y = cy + rad * Math.sin(theta) * 0.58;
+                        z = headSurfaceZ(x, y) + 0.32;
+                        r = 0.92; g = 0.96; b = 1.0;
+                    }
+                } else if (rand < 0.20) { // Eyebrows
+                    const side = Math.random() < 0.5 ? -1 : 1;
+                    const u = Math.random(); // 0..1 along brow
+                    const thickness = (Math.random() - 0.5) * 0.55 * (1.0 - Math.abs(u - 0.45));
+                    x = side * (1.7 + u * 4.5);
+                    y = 4.4 + Math.sin(u * Math.PI) * 0.95 + thickness;
+                    z = headSurfaceZ(x, y) + 0.42;
+                    r = 0.45; g = 0.75; b = 1.0;
+                } else if (rand < 0.26) { // Sculpted Nose
+                    const u = Math.random(); // 0 (bridge) to 1 (tip/nostrils)
+                    const spread = (Math.random() - 0.5) * (0.7 + u * 1.8);
+                    x = spread;
+                    y = 2.2 - u * 4.6;
+                    const ridge = Math.cos((spread / (0.6 + u * 1.1)) * Math.PI * 0.5);
+                    const protrusion = (0.6 + Math.pow(u, 1.3) * 2.1) * Math.max(0, ridge);
+                    z = headSurfaceZ(x, y) + protrusion;
+                    const shade = 0.62 + 0.35 * (protrusion / 2.7);
+                    r = 0.45 * shade + 0.12;
+                    g = 0.78 * shade + 0.08;
+                    b = 1.0 * shade;
+                } else if (rand < 0.34) { // Sculpted Lips / Smile
+                    const u = (Math.random() - 0.5) * 2.0; // -1..1
+                    const isUpper = Math.random() < 0.48;
+                    const width = 4.2;
+                    x = u * width;
+                    const smileCurve = 0.55 * (u * u - 1.0);
+                    const lipEnvelope = Math.max(0, 1.0 - u * u);
+                    if (isUpper) {
+                        const cupid = 0.22 * Math.cos(u * Math.PI * 2.0) * lipEnvelope;
+                        const thickness = Math.random() * (0.75 * lipEnvelope + 0.12);
+                        y = -5.2 - smileCurve * 0.7 + thickness + cupid;
+                        z = headSurfaceZ(x, y) + 0.65 * lipEnvelope + 0.25;
+                        r = 0.95; g = 0.48; b = 0.68;
+                    } else {
+                        const thickness = Math.random() * (0.95 * lipEnvelope + 0.12);
+                        y = -5.3 - smileCurve * 0.7 - thickness;
+                        z = headSurfaceZ(x, y) + 0.75 * lipEnvelope + 0.2;
+                        r = 1.0; g = 0.58; b = 0.76;
+                    }
+                } else { // Head contour with jaw taper & 3D directional shading
                     const u = Math.random();
                     const v = Math.random();
                     const theta = 2 * Math.PI * u;
                     const phi = Math.acos(2 * v - 1);
-                    x = faceRadius * Math.sin(phi) * Math.cos(theta);
-                    y = faceRadius * Math.sin(phi) * Math.sin(theta);
-                    z = faceRadius * Math.cos(phi);
-                    z *= 0.8;
+
+                    const sinPhi = Math.sin(phi);
+                    const cosPhi = Math.cos(phi);
+                    const rawY = cosPhi; // -1..1
+                    const jawTaper = rawY < 0 ? 1.0 + rawY * 0.24 : 1.0 - rawY * 0.04;
+
+                    x = rx * jawTaper * sinPhi * Math.cos(theta);
+                    y = ry * rawY;
+                    z = rz * sinPhi * Math.sin(theta);
+
+                    // Subtle cheekbone contour on front
+                    if (z > 2 && y > -3 && y < 2) {
+                        const cheek = Math.exp(-Math.pow((Math.abs(x) - 5.2) / 2.8, 2) - Math.pow((y + 0.5) / 2.4, 2));
+                        z += cheek * 0.7;
+                    }
+
+                    // Normal-based lighting for crisp 3D form readability
+                    const nx = x / rx, ny = y / ry, nz = z / rz;
+                    const len = Math.hypot(nx, ny, nz) || 1;
+                    const lnx = nx / len, lny = ny / len, lnz = nz / len;
+
+                    // Key light from front-top-right + subtle rim light
+                    const keyLight = Math.max(0.18, lnx * 0.25 + lny * 0.35 + lnz * 0.90);
+                    const rim = Math.pow(1.0 - Math.abs(lnz), 2.0) * 0.45;
+
+                    r = Math.min(1.0, 0.22 * keyLight + 0.18 * rim + 0.08);
+                    g = Math.min(1.0, 0.58 * keyLight + 0.45 * rim + 0.10);
+                    b = Math.min(1.0, 0.95 * keyLight + 0.55 * rim + 0.14);
                 }
+
                 positionsFace[i3] = x;
                 positionsFace[i3 + 1] = y;
                 positionsFace[i3 + 2] = z;
+
+                colorsFace[i3] = r;
+                colorsFace[i3 + 1] = g;
+                colorsFace[i3 + 2] = b;
             }
         }
 
@@ -395,6 +503,9 @@
                 width = maxSize * aspectRatio;
                 height = maxSize;
             }
+
+            // World-space distance between adjacent pixel centers for sharp tiling
+            imageGridSpacing = Math.max(width / Math.max(cols, 1), height / Math.max(rows, 1));
 
             for (let i = 0; i < config.particleCount; i++) {
                 const i3 = i * 3;
@@ -440,8 +551,10 @@
 
         function createParticles() {
             geometry = new THREE.BufferGeometry();
-            geometry.setAttribute('position', new THREE.BufferAttribute(currentPositions, 3));
+            geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(positionsGalaxy), 3));
+            geometry.setAttribute('aTargetPos', new THREE.BufferAttribute(Float32Array.from(positionsGalaxy), 3));
             geometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(colorsGalaxy), 3));
+            geometry.setAttribute('aTargetColor', new THREE.BufferAttribute(Float32Array.from(colorsGalaxy), 3));
 
             const scales = new Float32Array(config.particleCount);
             for(let i=0; i<config.particleCount; i++) scales[i] = Math.random();
@@ -450,30 +563,78 @@
             material = new THREE.ShaderMaterial({
                 depthWrite: false,
                 blending: THREE.AdditiveBlending,
+                transparent: true,
                 vertexColors: true,
+                uniforms: {
+                    uMorph: { value: 1.0 },
+                    uCrisp: { value: 0.0 },
+                    uGridSpacing: { value: 0.1 },
+                    uDotCoverage: { value: 1.25 },
+                    uPixelRatio: { value: renderer.getPixelRatio() },
+                    uViewportHeight: { value: window.innerHeight },
+                    uDepthDiscard: { value: 0.0 }
+                },
                 vertexShader: `
+                    attribute vec3 aTargetPos;
+                    attribute vec3 aTargetColor;
                     attribute float aScale;
+
+                    uniform float uMorph;
+                    uniform float uCrisp;
+                    uniform float uGridSpacing;
+                    uniform float uDotCoverage;
+                    uniform float uPixelRatio;
+                    uniform float uViewportHeight;
+
                     varying vec3 vColor;
+
                     void main() {
-                        vColor = color;
-                        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                        vec3 pos = mix(position, aTargetPos, uMorph);
+                        vColor = mix(color, aTargetColor, uMorph);
+
+                        // Skip unused offscreen particles (z = -5000)
+                        if (pos.z < -1000.0) {
+                            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                            gl_PointSize = 0.0;
+                            return;
+                        }
+
+                        vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
                         gl_Position = projectionMatrix * mvPosition;
-                        gl_PointSize = (13.0 * aScale) * (15.0 / -mvPosition.z);
+
+                        float dist = max(-mvPosition.z, 0.1);
+                        float galaxySize = (13.0 * aScale) * (15.0 / dist) * (0.75 * uPixelRatio);
+
+                        // Exact screen-space cell size for 75 deg vertical FOV: 2 * tan(37.5 deg) = 1.53465
+                        float pxPerUnit = (uViewportHeight * uPixelRatio) / (1.53465 * dist);
+                        float crispSize = max(uGridSpacing * pxPerUnit * uDotCoverage, 1.35 * uPixelRatio);
+
+                        gl_PointSize = mix(galaxySize, crispSize, uCrisp);
                     }
                 `,
                 fragmentShader: `
+                    uniform float uCrisp;
+                    uniform float uDepthDiscard;
                     varying vec3 vColor;
+
                     void main() {
                         float r = distance(gl_PointCoord, vec2(0.5));
                         if (r > 0.5) discard;
-                        float strength = 1.0 - (r * 2.0);
-                        strength = pow(strength, 1.5);
-                        gl_FragColor = vec4(vColor, strength * 0.75);
+
+                        // Soft radial glow for galaxy; crisp anti-aliased disc for face & image
+                        float softAlpha = pow(1.0 - (r * 2.0), 1.5) * 0.75;
+                        float crispAlpha = smoothstep(0.5, 0.30, r);
+                        float alpha = mix(softAlpha, crispAlpha, uCrisp);
+
+                        if (uDepthDiscard > 0.5 && alpha < 0.25) discard;
+
+                        gl_FragColor = vec4(vColor, alpha);
                     }
                 `
             });
 
             points = new THREE.Points(geometry, material);
+            points.frustumCulled = false;
             scene.add(points);
         }
 
@@ -547,6 +708,9 @@
                     canvas.width = cols;
                     canvas.height = rows;
 
+                    // High-quality downsampling for maximum detail preservation
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
                     ctx.drawImage(img, 0, 0, cols, rows);
 
                     try {
@@ -554,31 +718,38 @@
                         const data = imageData.data;
 
                         colorsImage = new Float32Array(config.particleCount * 3);
-                        const brightnessBoost = 1.1;
+                        const sharpen = 0.14; // Subtle unsharp mask for crisp edges & fine details
 
-                        for(let i=0; i<config.particleCount; i++) {
-                            let r = 0, g = 0, b = 0;
+                        for (let row = 0; row < rows; row++) {
+                            for (let col = 0; col < cols; col++) {
+                                const idx = row * cols + col;
+                                if (idx >= config.particleCount) break;
 
-                            if (i < cols * rows) {
-                                const i4 = i * 4;
-                                if (i4 < data.length) {
-                                    r = data[i4] / 255;
-                                    g = data[i4+1] / 255;
-                                    b = data[i4+2] / 255;
+                                const i4 = idx * 4;
+                                let r = data[i4] / 255;
+                                let g = data[i4 + 1] / 255;
+                                let b = data[i4 + 2] / 255;
+
+                                // Apply 5-tap unsharp mask on interior pixels
+                                if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
+                                    const l = (idx - 1) * 4;
+                                    const ri = (idx + 1) * 4;
+                                    const u = (idx - cols) * 4;
+                                    const d = (idx + cols) * 4;
+
+                                    const lapR = 4 * r - (data[l] + data[ri] + data[u] + data[d]) / 255;
+                                    const lapG = 4 * g - (data[l + 1] + data[ri + 1] + data[u + 1] + data[d + 1]) / 255;
+                                    const lapB = 4 * b - (data[l + 2] + data[ri + 2] + data[u + 2] + data[d + 2]) / 255;
+
+                                    r += lapR * sharpen;
+                                    g += lapG * sharpen;
+                                    b += lapB * sharpen;
                                 }
-                            }
 
-                            // Calculate luminance to apply an aggressive falloff curves on dark gray/shadow colors.
-                            // This stops background pixels from adding up across 150k particles to form a gray foggy haze.
-                            const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                            let contrastFactor = 1.0;
-                            if (luminance < 0.25) {
-                                contrastFactor = Math.pow(luminance / 0.25, 2.5); // Steep exponential shadow dampening
+                                colorsImage[idx * 3] = Math.max(0, Math.min(1, r));
+                                colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, g));
+                                colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, b));
                             }
-
-                            colorsImage[i*3] = Math.min(1.0, r * contrastFactor * brightnessBoost);
-                            colorsImage[i*3+1] = Math.min(1.0, g * contrastFactor * brightnessBoost);
-                            colorsImage[i*3+2] = Math.min(1.0, b * contrastFactor * brightnessBoost);
                         }
                     } catch (securityError) {
                         console.warn("CORS Security constraint active on local file:// origin. Using dynamic fallback colors.");
@@ -605,38 +776,91 @@
 
         window.morphTo = function(shape) {
             if (shape === currentShape && shape !== 'image') return;
+            if (shape === 'image' && !imageLoaded) return;
+
+            TWEEN.removeAll();
             currentShape = shape;
 
-            let targetPositions;
-            let targetColors = colorsGalaxy;
+            let targetPositions, targetColors;
+            let targetCrisp, targetSpacing, targetCoverage;
 
             if (shape === 'face') {
                 targetPositions = positionsFace;
+                targetColors = colorsFace;
+                targetCrisp = 0.92;
+                targetSpacing = 0.11;
+                targetCoverage = 1.15;
+                material.blending = THREE.NormalBlending;
+                material.depthWrite = true;
+                material.uniforms.uDepthDiscard.value = 1.0;
             } else if (shape === 'image') {
-                if(!imageLoaded) return;
                 targetPositions = positionsImage;
                 targetColors = colorsImage;
+                targetCrisp = 1.0;
+                targetSpacing = imageGridSpacing;
+                targetCoverage = 1.28;
+                material.blending = THREE.NormalBlending;
+                material.depthWrite = false;
+                material.uniforms.uDepthDiscard.value = 0.0;
             } else {
                 targetPositions = positionsGalaxy;
+                targetColors = colorsGalaxy;
+                targetCrisp = 0.0;
+                targetSpacing = 0.1;
+                targetCoverage = 1.25;
+                material.blending = THREE.AdditiveBlending;
+                material.depthWrite = false;
+                material.uniforms.uDepthDiscard.value = 0.0;
+            }
+            material.needsUpdate = true;
+
+            // Bake current GPU-interpolated state into start attributes
+            const posAttr = geometry.attributes.position;
+            const targetPosAttr = geometry.attributes.aTargetPos;
+            const colAttr = geometry.attributes.color;
+            const targetColAttr = geometry.attributes.aTargetColor;
+
+            const prevT = material.uniforms.uMorph.value;
+            if (prevT >= 0.999) {
+                posAttr.array.set(targetPosAttr.array);
+                colAttr.array.set(targetColAttr.array);
+            } else if (prevT > 0.001) {
+                const pa = posAttr.array, tpa = targetPosAttr.array;
+                const ca = colAttr.array, tca = targetColAttr.array;
+                for (let i = 0; i < pa.length; i++) {
+                    pa[i] += (tpa[i] - pa[i]) * prevT;
+                    ca[i] += (tca[i] - ca[i]) * prevT;
+                }
             }
 
-            const animData = { t: 0 };
-            const startPositions = Float32Array.from(geometry.attributes.position.array);
-            const startColors = Float32Array.from(geometry.attributes.color.array);
+            targetPosAttr.array.set(targetPositions);
+            targetColAttr.array.set(targetColors);
+            posAttr.needsUpdate = true;
+            targetPosAttr.needsUpdate = true;
+            colAttr.needsUpdate = true;
+            targetColAttr.needsUpdate = true;
+
+            const animData = {
+                morph: 0,
+                crisp: material.uniforms.uCrisp.value,
+                spacing: material.uniforms.uGridSpacing.value,
+                coverage: material.uniforms.uDotCoverage.value
+            };
+            material.uniforms.uMorph.value = 0;
 
             new TWEEN.Tween(animData)
-                .to({ t: 1 }, 2000)
+                .to({
+                    morph: 1,
+                    crisp: targetCrisp,
+                    spacing: targetSpacing,
+                    coverage: targetCoverage
+                }, 1800)
                 .easing(TWEEN.Easing.Cubic.InOut)
                 .onUpdate(() => {
-                    const posAttr = geometry.attributes.position;
-                    const colAttr = geometry.attributes.color;
-
-                    for (let i = 0; i < config.particleCount * 3; i++) {
-                        posAttr.array[i] = startPositions[i] + (targetPositions[i] - startPositions[i]) * animData.t;
-                        colAttr.array[i] = startColors[i] + (targetColors[i] - startColors[i]) * animData.t;
-                    }
-                    posAttr.needsUpdate = true;
-                    colAttr.needsUpdate = true;
+                    material.uniforms.uMorph.value = animData.morph;
+                    material.uniforms.uCrisp.value = animData.crisp;
+                    material.uniforms.uGridSpacing.value = animData.spacing;
+                    material.uniforms.uDotCoverage.value = animData.coverage;
                 })
                 .start();
         };
@@ -667,6 +891,10 @@
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
+            if (material && material.uniforms) {
+                material.uniforms.uViewportHeight.value = window.innerHeight;
+                material.uniforms.uPixelRatio.value = renderer.getPixelRatio();
+            }
         }
         function onMouseDown(event) { isDragging = true; previousMousePosition = { x: event.clientX, y: event.clientY }; }
         function onMouseUp() { isDragging = false; }
