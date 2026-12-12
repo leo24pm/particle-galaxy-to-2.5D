@@ -218,7 +218,7 @@
         // Main Configuration
         const isMobile = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
         const config = {
-            particleCount: isMobile ? 360000 : 650000,
+            particleCount: isMobile ? 600000 : 1200000,
             galaxySize: 50,
             arms: 3,
             spin: 1,
@@ -279,9 +279,6 @@
             // Default placeholder image grid
             const dim = Math.floor(Math.sqrt(config.particleCount));
             calculatePlanePositions(dim, dim, 1);
-
-            // Set initial state
-            currentPositions = new Float32Array(positionsGalaxy);
 
             // 5. Create Geometry
             createParticles();
@@ -884,15 +881,15 @@
                 targetColors = colorsFace;
                 targetCrisp = 1.0;
                 targetSpacing = 0.13;
-                targetCoverage = 1.95;
-                targetAlpha = 0.50;
+                targetCoverage = 2.45;
+                targetAlpha = 0.36;
             } else if (shape === 'image') {
                 targetPositions = positionsImage;
                 targetColors = colorsImage;
                 targetCrisp = 1.0;
                 targetSpacing = imageGridSpacing;
-                targetCoverage = 2.70;
-                targetAlpha = 0.46;
+                targetCoverage = 3.40;
+                targetAlpha = 0.32;
             } else {
                 targetPositions = positionsGalaxy;
                 targetColors = colorsGalaxy;
