@@ -1,3 +1,11 @@
+# Particle to Image
+
+## Try It Live (No Download Needed)
+Open the interactive web app directly in your browser:
+**https://leo24pm.github.io/particle-to-image/**
+
+---
+
 ### Option 1: Double-Click
 1. Double-click `index.html` to open it directly in your web browser.
 
