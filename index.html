@@ -403,11 +403,12 @@
                     masterGalaxyCol[i3 + 2] = b;
                 }
 
-                // Collect body/arm parent candidates (outside the inner core) weighted toward outer arms
+                // Collect parent candidates: mostly spiral arm body, plus a light 14% in the core for a subtle brighter core glow
                 const bodyParents = [];
                 for (let i = 0; i < BASE_PARTICLES; i++) {
                     const normR = baseRadii[i] / config.galaxySize;
-                    if (normR >= 0.25 && Math.random() < Math.pow(normR, 0.75)) {
+                    const prob = normR < 0.22 ? 0.14 : Math.pow(normR, 0.70);
+                    if (Math.random() < prob) {
                         bodyParents.push(i);
                     }
                 }
@@ -682,14 +683,31 @@
 
         function createParticles() {
             geometry = new THREE.BufferGeometry();
-            geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(positionsGalaxy), 3));
-            geometry.setAttribute('aTargetPos', new THREE.BufferAttribute(Float32Array.from(positionsGalaxy), 3));
-            geometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(colorsGalaxy), 3));
-            geometry.setAttribute('aTargetColor', new THREE.BufferAttribute(Float32Array.from(colorsGalaxy), 3));
 
-            const scales = new Float32Array(config.particleCount);
-            for(let i=0; i<config.particleCount; i++) scales[i] = Math.random();
+            const initPos = new Float32Array(MAX_PARTICLES * 3);
+            const initTargetPos = new Float32Array(MAX_PARTICLES * 3);
+            const initCol = new Float32Array(MAX_PARTICLES * 3);
+            const initTargetCol = new Float32Array(MAX_PARTICLES * 3);
+            const startAlphas = new Float32Array(MAX_PARTICLES);
+            const targetAlphas = new Float32Array(MAX_PARTICLES);
+            const scales = new Float32Array(MAX_PARTICLES);
+
+            initPos.set(masterGalaxyPos);
+            initTargetPos.set(masterGalaxyPos);
+            initCol.set(masterGalaxyCol);
+            initTargetCol.set(masterGalaxyCol);
+            startAlphas.fill(1.0);
+            targetAlphas.fill(1.0);
+            for (let i = 0; i < MAX_PARTICLES; i++) scales[i] = Math.random();
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(initPos, 3));
+            geometry.setAttribute('aTargetPos', new THREE.BufferAttribute(initTargetPos, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(initCol, 3));
+            geometry.setAttribute('aTargetColor', new THREE.BufferAttribute(initTargetCol, 3));
+            geometry.setAttribute('aStartAlpha', new THREE.BufferAttribute(startAlphas, 1));
+            geometry.setAttribute('aTargetAlpha', new THREE.BufferAttribute(targetAlphas, 1));
             geometry.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+            geometry.setDrawRange(0, config.particleCount);
 
             material = new THREE.ShaderMaterial({
                 depthWrite: false,
@@ -709,6 +727,8 @@
                 vertexShader: `
                     attribute vec3 aTargetPos;
                     attribute vec3 aTargetColor;
+                    attribute float aStartAlpha;
+                    attribute float aTargetAlpha;
                     attribute float aScale;
 
                     uniform float uMorph;
@@ -721,13 +741,15 @@
 
                     varying vec3 vColor;
                     varying float vSparkle;
+                    varying float vParticleAlpha;
 
                     void main() {
                         vec3 pos = mix(position, aTargetPos, uMorph);
                         vColor = mix(color, aTargetColor, uMorph);
+                        vParticleAlpha = mix(aStartAlpha, aTargetAlpha, uMorph);
 
-                        // Skip unused offscreen particles (z = -5000)
-                        if (pos.z < -1000.0) {
+                        // Skip unused offscreen or fully faded particles
+                        if (pos.z < -1000.0 || vParticleAlpha <= 0.001) {
                             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                             gl_PointSize = 0.0;
                             return;
@@ -755,6 +777,7 @@
                     uniform float uAlphaScale;
                     varying vec3 vColor;
                     varying float vSparkle;
+                    varying float vParticleAlpha;
 
                     void main() {
                         vec2 uv = gl_PointCoord * 2.0 - 1.0;
@@ -768,7 +791,7 @@
                         float hotCore = pow(1.0 - r, 4.5) * 0.18;
                         vec3 starColor = vColor + vec3(hotCore) * vColor;
 
-                        gl_FragColor = vec4(starColor, glow * uAlphaScale * vSparkle);
+                        gl_FragColor = vec4(starColor, glow * uAlphaScale * vSparkle * vParticleAlpha);
                     }
                 `
             });
@@ -1002,47 +1025,36 @@
             };
         }
 
-        function bakeCurrentGeometryState() {
-            const posAttr = geometry.attributes.position;
-            const targetPosAttr = geometry.attributes.aTargetPos;
-            const colAttr = geometry.attributes.color;
-            const targetColAttr = geometry.attributes.aTargetColor;
-
-            const bakedPos = new Float32Array(posAttr.array.length);
-            const bakedCol = new Float32Array(colAttr.array.length);
-            const prevT = material.uniforms.uMorph.value;
-
-            if (prevT >= 0.999) {
-                bakedPos.set(targetPosAttr.array);
-                bakedCol.set(targetColAttr.array);
-            } else if (prevT <= 0.001) {
-                bakedPos.set(posAttr.array);
-                bakedCol.set(colAttr.array);
-            } else {
-                const pa = posAttr.array, tpa = targetPosAttr.array;
-                const ca = colAttr.array, tca = targetColAttr.array;
-                for (let i = 0; i < pa.length; i++) {
-                    bakedPos[i] = pa[i] + (tpa[i] - pa[i]) * prevT;
-                    bakedCol[i] = ca[i] + (tca[i] - ca[i]) * prevT;
-                }
-            }
-            return { positions: bakedPos, colors: bakedCol, count: posAttr.count };
+        function uploadRange(attr, itemCount) {
+            attr.updateRange.offset = 0;
+            attr.updateRange.count = itemCount * attr.itemSize;
+            attr.needsUpdate = true;
         }
 
-        function replaceGeometry(startPos, targetPos, startCol, targetCol, count) {
-            const newGeometry = new THREE.BufferGeometry();
-            newGeometry.setAttribute('position', new THREE.BufferAttribute(startPos, 3));
-            newGeometry.setAttribute('aTargetPos', new THREE.BufferAttribute(targetPos, 3));
-            newGeometry.setAttribute('color', new THREE.BufferAttribute(startCol, 3));
-            newGeometry.setAttribute('aTargetColor', new THREE.BufferAttribute(targetCol, 3));
+        function bakeCurrentGeometryState(activeCount) {
+            const posArr = geometry.attributes.position.array;
+            const targetPosArr = geometry.attributes.aTargetPos.array;
+            const colArr = geometry.attributes.color.array;
+            const targetColArr = geometry.attributes.aTargetColor.array;
+            const startAlphaArr = geometry.attributes.aStartAlpha.array;
+            const targetAlphaArr = geometry.attributes.aTargetAlpha.array;
 
-            const scales = new Float32Array(count);
-            for (let i = 0; i < count; i++) scales[i] = Math.random();
-            newGeometry.setAttribute('aScale', new THREE.BufferAttribute(scales, 1));
+            const prevT = material.uniforms.uMorph.value;
+            const len3 = activeCount * 3;
 
-            geometry.dispose();
-            geometry = newGeometry;
-            points.geometry = geometry;
+            if (prevT >= 0.999) {
+                posArr.set(targetPosArr.subarray(0, len3), 0);
+                colArr.set(targetColArr.subarray(0, len3), 0);
+                startAlphaArr.set(targetAlphaArr.subarray(0, activeCount), 0);
+            } else if (prevT > 0.001) {
+                for (let i = 0; i < len3; i++) {
+                    posArr[i] += (targetPosArr[i] - posArr[i]) * prevT;
+                    colArr[i] += (targetColArr[i] - colArr[i]) * prevT;
+                }
+                for (let i = 0; i < activeCount; i++) {
+                    startAlphaArr[i] += (targetAlphaArr[i] - startAlphaArr[i]) * prevT;
+                }
+            }
         }
 
         function mapParticleIndex(i, fromCount, toCount, fromCols, fromRows, toCols, toRows) {
@@ -1056,29 +1068,36 @@
                 }
                 return toCount - 1;
             }
-            if (currentShape === 'galaxy') {
-                const arm = i % config.arms;
-                const fromSlot = Math.floor(i / config.arms);
-                const fromArmCount = Math.ceil(fromCount / config.arms);
-                const toArmCount = Math.ceil(toCount / config.arms);
-                const toSlot = Math.min(toArmCount - 1, Math.floor((fromSlot / fromArmCount) * toArmCount));
-                return Math.min(toCount - 1, toSlot * config.arms + arm);
-            }
             return Math.min(toCount - 1, Math.floor((i / fromCount) * toCount));
         }
 
         window.setParticleCount = function(newCount) {
-            if (newCount === config.particleCount && geometry.attributes.position.count === newCount) return;
+            const prevDrawCount = geometry.drawRange.count;
+            if (newCount === config.particleCount && prevDrawCount === newCount) return;
 
             TWEEN.removeAll();
 
-            // Capture live state before rebuilding
-            const baked = bakeCurrentGeometryState();
-            const prevCount = baked.count;
+            // Bake live GPU state in-place (zero allocation, zero buffer dispose!)
+            const prevCount = prevDrawCount;
+            bakeCurrentGeometryState(prevCount);
+
             const prevCols = imageCols;
             const prevRows = imageRows;
             const prevSpacing = material.uniforms.uGridSpacing.value;
-            const prevAlpha = material.uniforms.uAlphaScale.value;
+
+            const posAttr = geometry.attributes.position;
+            const targetPosAttr = geometry.attributes.aTargetPos;
+            const colAttr = geometry.attributes.color;
+            const targetColAttr = geometry.attributes.aTargetColor;
+            const startAlphaAttr = geometry.attributes.aStartAlpha;
+            const targetAlphaAttr = geometry.attributes.aTargetAlpha;
+
+            const posArr = posAttr.array;
+            const targetPosArr = targetPosAttr.array;
+            const colArr = colAttr.array;
+            const targetColArr = targetColAttr.array;
+            const startAlphaArr = startAlphaAttr.array;
+            const targetAlphaArr = targetAlphaAttr.array;
 
             config.particleCount = newCount;
             document.querySelectorAll('.count-btn').forEach(btn => {
@@ -1098,136 +1117,134 @@
             const targetState = getShapeRenderState(currentShape);
 
             if (newCount > prevCount) {
-                // EXPAND: existing stars stay in place while new stars split directly out of their parent
-                const startPos = new Float32Array(newCount * 3);
-                const startCol = new Float32Array(newCount * 3);
-
+                // EXPAND: existing stars stay steady; new stars smoothly separate & fade in from their parent
                 if (currentShape === 'galaxy' || currentShape === 'face') {
-                    // Existing particles stay completely still
-                    startPos.set(baked.positions, 0);
-                    startCol.set(baked.colors, 0);
-                    // New particles start at their exact parent star's position and separate locally
+                    targetPosArr.set(targetState.positions, 0);
+                    targetColArr.set(targetState.colors, 0);
+                    targetAlphaArr.fill(1.0, 0, newCount);
+
                     for (let i = prevCount; i < newCount; i++) {
                         const p = currentShape === 'galaxy' ? masterGalaxyParent[i] : (i % BASE_PARTICLES);
                         const i3 = i * 3;
                         const p3 = p * 3;
-                        startPos[i3] = baked.positions[p3];
-                        startPos[i3 + 1] = baked.positions[p3 + 1];
-                        startPos[i3 + 2] = baked.positions[p3 + 2];
-                        startCol[i3] = baked.colors[p3];
-                        startCol[i3 + 1] = baked.colors[p3 + 1];
-                        startCol[i3 + 2] = baked.colors[p3 + 2];
+                        posArr[i3] = posArr[p3];
+                        posArr[i3 + 1] = posArr[p3 + 1];
+                        posArr[i3 + 2] = posArr[p3 + 2];
+                        colArr[i3] = colArr[p3];
+                        colArr[i3 + 1] = colArr[p3 + 1];
+                        colArr[i3 + 2] = colArr[p3 + 2];
+                        startAlphaArr[i] = 0.0;
                     }
                 } else {
+                    const snapPos = posArr.slice(0, prevCount * 3);
+                    const snapCol = colArr.slice(0, prevCount * 3);
                     for (let i = 0; i < newCount; i++) {
                         const srcIdx = mapParticleIndex(i, newCount, prevCount, imageCols, imageRows, prevCols, prevRows);
                         const i3 = i * 3;
                         const s3 = srcIdx * 3;
-                        startPos[i3] = baked.positions[s3];
-                        startPos[i3 + 1] = baked.positions[s3 + 1];
-                        startPos[i3 + 2] = baked.positions[s3 + 2];
-                        startCol[i3] = baked.colors[s3];
-                        startCol[i3 + 1] = baked.colors[s3 + 1];
-                        startCol[i3 + 2] = baked.colors[s3 + 2];
+                        posArr[i3] = snapPos[s3];
+                        posArr[i3 + 1] = snapPos[s3 + 1];
+                        posArr[i3 + 2] = snapPos[s3 + 2];
+                        colArr[i3] = snapCol[s3];
+                        colArr[i3 + 1] = snapCol[s3 + 1];
+                        colArr[i3 + 2] = snapCol[s3 + 2];
+                        startAlphaArr[i] = i < prevCount ? 1.0 : 0.0;
+                        targetAlphaArr[i] = 1.0;
                     }
+                    targetPosArr.set(targetState.positions, 0);
+                    targetColArr.set(targetState.colors, 0);
                 }
 
-                replaceGeometry(
-                    startPos,
-                    Float32Array.from(targetState.positions),
-                    startCol,
-                    Float32Array.from(targetState.colors),
-                    newCount
-                );
-
-                // Match initial brightness while split children overlap their parent
-                const startAlpha = prevAlpha * (prevCount / newCount);
+                uploadRange(posAttr, newCount);
+                uploadRange(targetPosAttr, newCount);
+                uploadRange(colAttr, newCount);
+                uploadRange(targetColAttr, newCount);
+                uploadRange(startAlphaAttr, newCount);
+                uploadRange(targetAlphaAttr, newCount);
+                geometry.setDrawRange(0, newCount);
                 material.uniforms.uMorph.value = 0;
-                material.uniforms.uAlphaScale.value = startAlpha;
 
-                const animData = { morph: 0, spacing: prevSpacing, alpha: startAlpha };
-                new TWEEN.Tween(animData)
-                    .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
-                    .easing(TWEEN.Easing.Cubic.Out)
-                    .onUpdate(() => {
-                        material.uniforms.uMorph.value = animData.morph;
-                        material.uniforms.uGridSpacing.value = animData.spacing;
-                        material.uniforms.uAlphaScale.value = animData.alpha;
-                    })
-                    .start();
+                const animData = { morph: 0, spacing: prevSpacing };
+                // Start tween on next frame so GPU upload never clips the start of the motion
+                requestAnimationFrame(() => {
+                    new TWEEN.Tween(animData)
+                        .to({ morph: 1, spacing: targetState.spacing }, 1200)
+                        .easing(TWEEN.Easing.Cubic.Out)
+                        .onUpdate(() => {
+                            material.uniforms.uMorph.value = animData.morph;
+                            material.uniforms.uGridSpacing.value = animData.spacing;
+                        })
+                        .start();
+                });
             } else if (newCount < prevCount) {
-                // SHRINK: surviving stars stay in place while extra stars merge straight back into their parent
-                const mergeTargetPos = new Float32Array(prevCount * 3);
-                const mergeTargetCol = new Float32Array(prevCount * 3);
-
+                // SHRINK: surviving stars stay steady; extra stars glide into their parent and fade out seamlessly
                 if (currentShape === 'galaxy' || currentShape === 'face') {
-                    // Surviving stars stay completely still
-                    mergeTargetPos.set(targetState.positions, 0);
-                    mergeTargetCol.set(targetState.colors, 0);
-                    // Extra stars glide directly back into their parent star
+                    targetPosArr.set(targetState.positions, 0);
+                    targetColArr.set(targetState.colors, 0);
+                    targetAlphaArr.fill(1.0, 0, newCount);
+
                     for (let i = newCount; i < prevCount; i++) {
                         const p = currentShape === 'galaxy' ? masterGalaxyParent[i] : (i % BASE_PARTICLES);
                         const i3 = i * 3;
                         const p3 = p * 3;
-                        mergeTargetPos[i3] = targetState.positions[p3];
-                        mergeTargetPos[i3 + 1] = targetState.positions[p3 + 1];
-                        mergeTargetPos[i3 + 2] = targetState.positions[p3 + 2];
-                        mergeTargetCol[i3] = targetState.colors[p3];
-                        mergeTargetCol[i3 + 1] = targetState.colors[p3 + 1];
-                        mergeTargetCol[i3 + 2] = targetState.colors[p3 + 2];
+                        targetPosArr[i3] = targetState.positions[p3];
+                        targetPosArr[i3 + 1] = targetState.positions[p3 + 1];
+                        targetPosArr[i3 + 2] = targetState.positions[p3 + 2];
+                        targetColArr[i3] = targetState.colors[p3];
+                        targetColArr[i3 + 1] = targetState.colors[p3 + 1];
+                        targetColArr[i3 + 2] = targetState.colors[p3 + 2];
+                        targetAlphaArr[i] = 0.0;
                     }
                 } else {
                     for (let i = 0; i < prevCount; i++) {
                         const dstIdx = mapParticleIndex(i, prevCount, newCount, prevCols, prevRows, imageCols, imageRows);
                         const i3 = i * 3;
                         const d3 = dstIdx * 3;
-                        mergeTargetPos[i3] = targetState.positions[d3];
-                        mergeTargetPos[i3 + 1] = targetState.positions[d3 + 1];
-                        mergeTargetPos[i3 + 2] = targetState.positions[d3 + 2];
-                        mergeTargetCol[i3] = targetState.colors[d3];
-                        mergeTargetCol[i3 + 1] = targetState.colors[d3 + 1];
-                        mergeTargetCol[i3 + 2] = targetState.colors[d3 + 2];
+                        targetPosArr[i3] = targetState.positions[d3];
+                        targetPosArr[i3 + 1] = targetState.positions[d3 + 1];
+                        targetPosArr[i3 + 2] = targetState.positions[d3 + 2];
+                        targetColArr[i3] = targetState.colors[d3];
+                        targetColArr[i3 + 1] = targetState.colors[d3 + 1];
+                        targetColArr[i3 + 2] = targetState.colors[d3 + 2];
+                        targetAlphaArr[i] = i < newCount ? 1.0 : 0.0;
                     }
                 }
 
-                const posAttr = geometry.attributes.position;
-                const targetPosAttr = geometry.attributes.aTargetPos;
-                const colAttr = geometry.attributes.color;
-                const targetColAttr = geometry.attributes.aTargetColor;
-
-                posAttr.array.set(baked.positions);
-                targetPosAttr.array.set(mergeTargetPos);
-                colAttr.array.set(baked.colors);
-                targetColAttr.array.set(mergeTargetCol);
-                posAttr.needsUpdate = true;
-                targetPosAttr.needsUpdate = true;
-                colAttr.needsUpdate = true;
-                targetColAttr.needsUpdate = true;
-
+                uploadRange(posAttr, prevCount);
+                uploadRange(targetPosAttr, prevCount);
+                uploadRange(colAttr, prevCount);
+                uploadRange(targetColAttr, prevCount);
+                uploadRange(startAlphaAttr, prevCount);
+                uploadRange(targetAlphaAttr, prevCount);
                 material.uniforms.uMorph.value = 0;
-                const endMergedAlpha = targetState.alpha * (newCount / prevCount);
-                const animData = { morph: 0, spacing: prevSpacing, alpha: prevAlpha };
 
-                new TWEEN.Tween(animData)
-                    .to({ morph: 1, spacing: targetState.spacing, alpha: endMergedAlpha }, 1000)
-                    .easing(TWEEN.Easing.Cubic.InOut)
-                    .onUpdate(() => {
-                        material.uniforms.uMorph.value = animData.morph;
-                        material.uniforms.uGridSpacing.value = animData.spacing;
-                        material.uniforms.uAlphaScale.value = animData.alpha;
-                    })
-                    .onComplete(() => {
-                        replaceGeometry(
-                            Float32Array.from(targetState.positions),
-                            Float32Array.from(targetState.positions),
-                            Float32Array.from(targetState.colors),
-                            Float32Array.from(targetState.colors),
-                            newCount
-                        );
-                        material.uniforms.uMorph.value = 1.0;
-                        material.uniforms.uAlphaScale.value = targetState.alpha;
-                    })
-                    .start();
+                const animData = { morph: 0, spacing: prevSpacing };
+                requestAnimationFrame(() => {
+                    new TWEEN.Tween(animData)
+                        .to({ morph: 1, spacing: targetState.spacing }, 1200)
+                        .easing(TWEEN.Easing.Cubic.InOut)
+                        .onUpdate(() => {
+                            material.uniforms.uMorph.value = animData.morph;
+                            material.uniforms.uGridSpacing.value = animData.spacing;
+                        })
+                        .onComplete(() => {
+                            geometry.setDrawRange(0, newCount);
+                            posArr.set(targetState.positions, 0);
+                            targetPosArr.set(targetState.positions, 0);
+                            colArr.set(targetState.colors, 0);
+                            targetColArr.set(targetState.colors, 0);
+                            startAlphaArr.fill(1.0, 0, newCount);
+                            targetAlphaArr.fill(1.0, 0, newCount);
+                            uploadRange(posAttr, newCount);
+                            uploadRange(targetPosAttr, newCount);
+                            uploadRange(colAttr, newCount);
+                            uploadRange(targetColAttr, newCount);
+                            uploadRange(startAlphaAttr, newCount);
+                            uploadRange(targetAlphaAttr, newCount);
+                            material.uniforms.uMorph.value = 1.0;
+                        })
+                        .start();
+                });
             }
         };
 
@@ -1245,31 +1262,9 @@
 
             TWEEN.removeAll();
 
-            // If interrupted mid-shrink, compact geometry to config.particleCount first
-            const baked = bakeCurrentGeometryState();
-            if (baked.count !== config.particleCount) {
-                const startPos = new Float32Array(config.particleCount * 3);
-                const startCol = new Float32Array(config.particleCount * 3);
-                for (let i = 0; i < config.particleCount; i++) {
-                    const sIdx = Math.min(baked.count - 1, Math.floor((i / config.particleCount) * baked.count));
-                    startPos[i * 3] = baked.positions[sIdx * 3];
-                    startPos[i * 3 + 1] = baked.positions[sIdx * 3 + 1];
-                    startPos[i * 3 + 2] = baked.positions[sIdx * 3 + 2];
-                    startCol[i * 3] = baked.colors[sIdx * 3];
-                    startCol[i * 3 + 1] = baked.colors[sIdx * 3 + 1];
-                    startCol[i * 3 + 2] = baked.colors[sIdx * 3 + 2];
-                }
-                replaceGeometry(
-                    startPos,
-                    Float32Array.from(startPos),
-                    startCol,
-                    Float32Array.from(startCol),
-                    config.particleCount
-                );
-            } else {
-                geometry.attributes.position.array.set(baked.positions);
-                geometry.attributes.color.array.set(baked.colors);
-            }
+            const activeCount = config.particleCount;
+            const prevDrawCount = geometry.drawRange.count;
+            bakeCurrentGeometryState(Math.max(prevDrawCount, activeCount));
 
             currentShape = shape;
             const targetState = getShapeRenderState(shape);
@@ -1278,13 +1273,21 @@
             const targetPosAttr = geometry.attributes.aTargetPos;
             const colAttr = geometry.attributes.color;
             const targetColAttr = geometry.attributes.aTargetColor;
+            const startAlphaAttr = geometry.attributes.aStartAlpha;
+            const targetAlphaAttr = geometry.attributes.aTargetAlpha;
 
-            targetPosAttr.array.set(targetState.positions);
-            targetColAttr.array.set(targetState.colors);
-            posAttr.needsUpdate = true;
-            targetPosAttr.needsUpdate = true;
-            colAttr.needsUpdate = true;
-            targetColAttr.needsUpdate = true;
+            targetPosAttr.array.set(targetState.positions, 0);
+            targetColAttr.array.set(targetState.colors, 0);
+            startAlphaAttr.array.fill(1.0, 0, activeCount);
+            targetAlphaAttr.array.fill(1.0, 0, activeCount);
+
+            uploadRange(posAttr, activeCount);
+            uploadRange(targetPosAttr, activeCount);
+            uploadRange(colAttr, activeCount);
+            uploadRange(targetColAttr, activeCount);
+            uploadRange(startAlphaAttr, activeCount);
+            uploadRange(targetAlphaAttr, activeCount);
+            geometry.setDrawRange(0, activeCount);
 
             const animData = {
                 morph: 0,
@@ -1295,23 +1298,25 @@
             };
             material.uniforms.uMorph.value = 0;
 
-            new TWEEN.Tween(animData)
-                .to({
-                    morph: 1,
-                    crisp: targetState.crisp,
-                    spacing: targetState.spacing,
-                    coverage: targetState.coverage,
-                    alpha: targetState.alpha
-                }, 1800)
-                .easing(TWEEN.Easing.Cubic.InOut)
-                .onUpdate(() => {
-                    material.uniforms.uMorph.value = animData.morph;
-                    material.uniforms.uCrisp.value = animData.crisp;
-                    material.uniforms.uGridSpacing.value = animData.spacing;
-                    material.uniforms.uDotCoverage.value = animData.coverage;
-                    material.uniforms.uAlphaScale.value = animData.alpha;
-                })
-                .start();
+            requestAnimationFrame(() => {
+                new TWEEN.Tween(animData)
+                    .to({
+                        morph: 1,
+                        crisp: targetState.crisp,
+                        spacing: targetState.spacing,
+                        coverage: targetState.coverage,
+                        alpha: targetState.alpha
+                    }, 1800)
+                    .easing(TWEEN.Easing.Cubic.InOut)
+                    .onUpdate(() => {
+                        material.uniforms.uMorph.value = animData.morph;
+                        material.uniforms.uCrisp.value = animData.crisp;
+                        material.uniforms.uGridSpacing.value = animData.spacing;
+                        material.uniforms.uDotCoverage.value = animData.coverage;
+                        material.uniforms.uAlphaScale.value = animData.alpha;
+                    })
+                    .start();
+            });
         };
 
         window.toggleSpin = function() {
