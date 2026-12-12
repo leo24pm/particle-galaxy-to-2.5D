@@ -95,6 +95,15 @@
             gap: 10px;
             flex-wrap: wrap;
             justify-content: flex-end;
+            align-items: center;
+        }
+        #particle-count-label {
+            color: rgba(255, 255, 255, 0.65);
+            font-size: 0.75rem;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            margin-right: 4px;
+            pointer-events: none;
         }
         @media (max-width: 600px) {
             .button-container {
@@ -191,6 +200,7 @@
         <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
         <input type="file" id="image-upload" accept="image/*" style="display:none">
         <div class="btn-group">
+            <span id="particle-count-label"></span>
             <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="morphTo('face')">Image</button>
@@ -208,7 +218,7 @@
         // Main Configuration
         const isMobile = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
         const config = {
-            particleCount: isMobile ? 260000 : 450000,
+            particleCount: isMobile ? 360000 : 650000,
             galaxySize: 50,
             arms: 3,
             spin: 1,
@@ -242,6 +252,10 @@
         // Initialize the scene
         function init() {
             const container = document.getElementById('canvas-container');
+            const countLabel = document.getElementById('particle-count-label');
+            if (countLabel) {
+                countLabel.textContent = `${config.particleCount.toLocaleString()} particles`;
+            }
 
             // 1. Scene Setup
             scene = new THREE.Scene();
@@ -640,8 +654,8 @@
                         float r = sqrt(r2);
 
                         // Luminous galaxy star glow with bright core fading smoothly into space
-                        float glow = pow(1.0 - r, 1.55);
-                        float hotCore = pow(1.0 - r, 4.5) * 0.28;
+                        float glow = pow(1.0 - r, 1.6);
+                        float hotCore = pow(1.0 - r, 4.5) * 0.18;
                         vec3 starColor = vColor + vec3(hotCore) * vColor;
 
                         gl_FragColor = vec4(starColor, glow * uAlphaScale * vSparkle);
@@ -866,15 +880,15 @@
                 targetColors = colorsFace;
                 targetCrisp = 1.0;
                 targetSpacing = 0.13;
-                targetCoverage = 1.85;
-                targetAlpha = 0.62;
+                targetCoverage = 1.95;
+                targetAlpha = 0.50;
             } else if (shape === 'image') {
                 targetPositions = positionsImage;
                 targetColors = colorsImage;
                 targetCrisp = 1.0;
                 targetSpacing = imageGridSpacing;
-                targetCoverage = 2.35;
-                targetAlpha = 0.62;
+                targetCoverage = 2.70;
+                targetAlpha = 0.46;
             } else {
                 targetPositions = positionsGalaxy;
                 targetColors = colorsGalaxy;
