@@ -211,8 +211,10 @@
             background: rgba(0,0,0,0.5);
         }
     </style>
-    <!-- Import Three.js -->
+    <!-- Import Three.js & 3D Model Loaders -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/PLYLoader.js"></script>
     <!-- TWEEN.js for smooth animations -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
 </head>
@@ -229,11 +231,11 @@
         <button onclick="dismissToast()">Dismiss</button>
     </div>
 
-    <div id="drop-zone-msg">Drop Image Here</div>
+    <div id="drop-zone-msg">Drop Image or 3D Model (.glb / .ply)</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
-        <input type="file" id="image-upload" accept="image/*" style="display:none">
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image or .glb / .ply 3D model!</div>
+        <input type="file" id="image-upload" accept="image/*,.glb,.gltf,.ply" style="display:none">
         <div class="btn-group">
             <div class="count-group">
                 <button class="count-btn active" data-count="400000" onclick="setParticleCount(400000)">400,000</button>
@@ -299,16 +301,13 @@
         let currentShape = 'galaxy';
         let imageLoaded = false;
         let lastLoadedImg = null;
+        let lastLoadedModel = null; // { type: 'glb'|'ply', data: ... }
+        let uploadedKind = 'none'; // 'image' | 'model3d' | 'none'
         let imageGridSpacing = 0.1;
         let imageCols = 1;
         let imageRows = 1;
         let isSpinPaused = false;
-
-        // AI Depth Estimation state (lazy-loaded via Transformers.js, 3D mode enabled by default on upload)
-        let depthEstimator = null;
-        let aiDepthLoading = false;
-        let imageMode = '3d'; // '3d' (default) or 'original'
-        let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
+        let imageMode = '3d'; // '3d' (gentle relief) or 'original' (flat 2D)
 
         // Initialize the scene
         function init() {
@@ -863,10 +862,7 @@
             const fileInput = document.getElementById('image-upload');
             fileInput.addEventListener('change', (e) => {
                 if (e.target.files && e.target.files.length > 0) {
-                    const file = e.target.files[0];
-                    if (file.type.match('image.*') || !file.type) {
-                        processImage(file);
-                    }
+                    handleUploadedFile(e.target.files[0]);
                     e.target.value = '';
                 }
             });
@@ -877,10 +873,18 @@
             const files = dt.files;
 
             if (files.length > 0) {
-                const file = files[0];
-                if (file.type.match('image.*')) {
-                    processImage(file);
-                }
+                handleUploadedFile(files[0]);
+            }
+        }
+
+        function handleUploadedFile(file) {
+            const name = (file.name || '').toLowerCase();
+            if (name.endsWith('.glb') || name.endsWith('.gltf')) {
+                processGLBFile(file);
+            } else if (name.endsWith('.ply')) {
+                processPLYFile(file);
+            } else if (file.type.match('image.*') || !file.type) {
+                processImage(file);
             }
         }
 
@@ -890,162 +894,291 @@
                 const img = new Image();
                 img.onload = () => {
                     lastLoadedImg = img;
-                    lastAIDepthMap = null;
+                    lastLoadedModel = null;
+                    uploadedKind = 'image';
                     buildImageFromElement(img, true);
-                    if (imageMode === '3d') {
-                        runAIDepthForCurrentImage();
-                    }
                 };
                 img.src = event.target.result;
             };
             reader.readAsDataURL(file);
         }
 
-        function sampleBilinearDepth(map, u, v) {
-            const { data, width, height } = map;
-            const fx = Math.max(0, Math.min(width - 1, u * (width - 1)));
-            const fy = Math.max(0, Math.min(height - 1, v * (height - 1)));
-            const x0 = Math.floor(fx), y0 = Math.floor(fy);
-            const x1 = Math.min(width - 1, x0 + 1), y1 = Math.min(height - 1, y0 + 1);
-            const tx = fx - x0, ty = fy - y0;
-
-            const v00 = data[y0 * width + x0];
-            const v10 = data[y0 * width + x1];
-            const v01 = data[y1 * width + x0];
-            const v11 = data[y1 * width + x1];
-
-            return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
-        }
-
         function updateImageModeButtons() {
             const btn3d = document.getElementById('btn-mode-3d');
             const btnOrig = document.getElementById('btn-mode-original');
+            const btnImage = document.getElementById('btn-image');
+            const showPhotoModes = uploadedKind === 'image';
             if (btn3d) {
+                btn3d.style.display = showPhotoModes ? 'inline-block' : 'none';
                 btn3d.classList.toggle('active', imageMode === '3d');
-                if (!aiDepthLoading) btn3d.textContent = '3D';
+                btn3d.textContent = '3D';
             }
             if (btnOrig) {
+                btnOrig.style.display = showPhotoModes ? 'inline-block' : 'none';
                 btnOrig.classList.toggle('active', imageMode === 'original');
             }
-        }
-
-        async function runAIDepthForCurrentImage() {
-            if (!lastLoadedImg || aiDepthLoading) return;
-            const btn3d = document.getElementById('btn-mode-3d');
-            aiDepthLoading = true;
-            if (btn3d) btn3d.disabled = true;
-
-            let inferTimer = null;
-
-            try {
-                if (!depthEstimator) {
-                    if (btn3d) btn3d.textContent = '3D 100';
-                    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
-                    env.allowLocalModels = false;
-
-                    const onProgress = (info) => {
-                        if (btn3d && info && typeof info.progress === 'number') {
-                            const remaining = Math.max(1, 100 - Math.round(info.progress));
-                            btn3d.textContent = `3D ${remaining}`;
-                        }
-                    };
-
-                    try {
-                        depthEstimator = await pipeline(
-                            'depth-estimation',
-                            'onnx-community/depth-anything-v2-base',
-                            { dtype: 'q8', device: navigator.gpu ? 'webgpu' : 'wasm', progress_callback: onProgress }
-                        );
-                    } catch (gpuErr) {
-                        depthEstimator = await pipeline(
-                            'depth-estimation',
-                            'onnx-community/depth-anything-v2-base',
-                            { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
-                        );
-                    }
-                }
-
-                // Live numeric countdown during AI depth inference
-                const startMs = performance.now();
-                if (btn3d) btn3d.textContent = '3D 99';
-                inferTimer = setInterval(() => {
-                    if (!btn3d) return;
-                    const elapsedSec = (performance.now() - startMs) / 1000;
-                    const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 2.2)));
-                    btn3d.textContent = `3D ${remaining}`;
-                }, 100);
-
-                // Downscale to Depth Anything V2 native ~518px for fast, low-memory inference
-                const maxDim = 518;
-                const scale = Math.min(1, maxDim / Math.max(lastLoadedImg.width, lastLoadedImg.height));
-                const tmpCanvas = document.createElement('canvas');
-                tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
-                tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
-                const tmpCtx = tmpCanvas.getContext('2d');
-                tmpCtx.drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
-
-                const result = await depthEstimator(tmpCanvas.toDataURL('image/jpeg', 0.9));
-                const depthImg = result.depth;
-                const dw = depthImg.width;
-                const dh = depthImg.height;
-                const raw = depthImg.data;
-                const stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
-
-                let minV = Infinity, maxV = -Infinity;
-                for (let i = 0; i < dw * dh; i++) {
-                    const val = raw[i * stride];
-                    if (val < minV) minV = val;
-                    if (val > maxV) maxV = val;
-                }
-                const range = (maxV - minV) || 1;
-                const normData = new Float32Array(dw * dh);
-                for (let i = 0; i < dw * dh; i++) {
-                    normData[i] = (raw[i * stride] - minV) / range;
-                }
-
-                lastAIDepthMap = { data: normData, width: dw, height: dh };
-
-                if (imageMode === '3d') {
-                    buildImageFromElement(lastLoadedImg, currentShape === 'image');
-                }
-            } catch (err) {
-                console.error('AI Depth estimation failed:', err);
-                if (btn3d) {
-                    btn3d.textContent = '3D (Fallback)';
-                    setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
-                }
-            } finally {
-                if (inferTimer) clearInterval(inferTimer);
-                aiDepthLoading = false;
-                if (btn3d) btn3d.disabled = false;
-                updateImageModeButtons();
+            if (btnImage && imageLoaded) {
+                btnImage.style.display = 'inline-block';
+                btnImage.textContent = uploadedKind === 'model3d' ? 'My 3D' : 'My Image';
             }
         }
 
         window.setImageMode = function(mode) {
-            if (!lastLoadedImg) return;
+            if (!lastLoadedImg || uploadedKind !== 'image') return;
             imageMode = mode;
             updateImageModeButtons();
-
-            if (mode === '3d' && !lastAIDepthMap && !aiDepthLoading) {
-                buildImageFromElement(lastLoadedImg, true);
-                runAIDepthForCurrentImage();
-            } else {
-                buildImageFromElement(lastLoadedImg, true);
-            }
+            buildImageFromElement(lastLoadedImg, true);
         };
+
+        // --- 3D Model (.glb / .gltf / .ply) Parsing & Surface Sampling ---
+        function extractTextureData(map) {
+            if (!map || !map.image) return null;
+            try {
+                const img = map.image;
+                const w = img.width || img.naturalWidth;
+                const h = img.height || img.naturalHeight;
+                if (!w || !h) return null;
+                const c = document.createElement('canvas');
+                c.width = w;
+                c.height = h;
+                const ctx = c.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+                return { data: ctx.getImageData(0, 0, w, h).data, width: w, height: h, flipY: map.flipY !== false };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function processGLBFile(file) {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const loader = new THREE.GLTFLoader();
+                loader.parse(event.target.result, '', (gltf) => {
+                    gltf.scene.updateMatrixWorld(true);
+                    const tris = [];
+                    const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+                    const ab = new THREE.Vector3(), ac = new THREE.Vector3(), cross = new THREE.Vector3();
+                    const box = new THREE.Box3();
+                    const texCache = new Map();
+
+                    gltf.scene.traverse((obj) => {
+                        if (!obj.isMesh || !obj.geometry || !obj.geometry.attributes.position) return;
+                        const geom = obj.geometry;
+                        const pos = geom.attributes.position;
+                        const uv = geom.attributes.uv;
+                        const col = geom.attributes.color;
+                        const index = geom.index;
+                        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+
+                        let texInfo = null;
+                        if (mat && mat.map) {
+                            if (!texCache.has(mat.map)) texCache.set(mat.map, extractTextureData(mat.map));
+                            texInfo = texCache.get(mat.map);
+                        }
+                        const matColor = (mat && mat.color) ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
+                        const matrix = obj.matrixWorld;
+
+                        const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+                        for (let t = 0; t < triCount; t++) {
+                            const i0 = index ? index.getX(t * 3) : t * 3;
+                            const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+                            const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+
+                            vA.fromBufferAttribute(pos, i0).applyMatrix4(matrix);
+                            vB.fromBufferAttribute(pos, i1).applyMatrix4(matrix);
+                            vC.fromBufferAttribute(pos, i2).applyMatrix4(matrix);
+
+                            ab.subVectors(vB, vA);
+                            ac.subVectors(vC, vA);
+                            const area = cross.crossVectors(ab, ac).length() * 0.5;
+                            if (area <= 1e-10) continue;
+
+                            box.expandByPoint(vA);
+                            box.expandByPoint(vB);
+                            box.expandByPoint(vC);
+
+                            tris.push({
+                                ax: vA.x, ay: vA.y, az: vA.z,
+                                bx: vB.x, by: vB.y, bz: vB.z,
+                                cx: vC.x, cy: vC.y, cz: vC.z,
+                                u0: uv ? uv.getX(i0) : 0, v0: uv ? uv.getY(i0) : 0,
+                                u1: uv ? uv.getX(i1) : 0, v1: uv ? uv.getY(i1) : 0,
+                                u2: uv ? uv.getX(i2) : 0, v2: uv ? uv.getY(i2) : 0,
+                                c0: col ? [col.getX(i0), col.getY(i0), col.getZ(i0)] : null,
+                                c1: col ? [col.getX(i1), col.getY(i1), col.getZ(i1)] : null,
+                                c2: col ? [col.getX(i2), col.getY(i2), col.getZ(i2)] : null,
+                                matColor,
+                                texInfo,
+                                area
+                            });
+                        }
+                    });
+
+                    if (tris.length === 0) {
+                        console.warn('No mesh triangles found in GLB/GLTF file.');
+                        return;
+                    }
+
+                    // Build cumulative area CDF for uniform surface-area sampling
+                    const cdf = new Float64Array(tris.length);
+                    let totalArea = 0;
+                    for (let i = 0; i < tris.length; i++) {
+                        totalArea += tris[i].area;
+                        cdf[i] = totalArea;
+                    }
+
+                    const center = new THREE.Vector3();
+                    const size = new THREE.Vector3();
+                    box.getCenter(center);
+                    box.getSize(size);
+                    const scale = 30.0 / (Math.max(size.x, size.y, size.z) || 1);
+
+                    lastLoadedModel = { type: 'glb', tris, cdf, totalArea, center, scale };
+                    lastLoadedImg = null;
+                    uploadedKind = 'model3d';
+                    buildModelParticles(lastLoadedModel, true);
+                }, (err) => {
+                    console.error('Failed to parse GLB/GLTF:', err);
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function processPLYFile(file) {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    const loader = new THREE.PLYLoader();
+                    const geom = loader.parse(event.target.result);
+                    const pos = geom.attributes.position;
+                    if (!pos || pos.count === 0) return;
+
+                    geom.computeBoundingBox();
+                    const center = new THREE.Vector3();
+                    const size = new THREE.Vector3();
+                    geom.boundingBox.getCenter(center);
+                    geom.boundingBox.getSize(size);
+                    const scale = 30.0 / (Math.max(size.x, size.y, size.z) || 1);
+
+                    lastLoadedModel = {
+                        type: 'ply',
+                        posArray: Float32Array.from(pos.array),
+                        colArray: geom.attributes.color ? Float32Array.from(geom.attributes.color.array) : null,
+                        count: pos.count,
+                        center,
+                        scale
+                    };
+                    lastLoadedImg = null;
+                    uploadedKind = 'model3d';
+                    buildModelParticles(lastLoadedModel, true);
+                } catch (err) {
+                    console.error('Failed to parse PLY:', err);
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function buildModelParticles(model, shouldMorph) {
+            positionsImage = new Float32Array(config.particleCount * 3);
+            colorsImage = new Float32Array(config.particleCount * 3);
+            imageGridSpacing = 0.10;
+            imageCols = Math.floor(Math.sqrt(config.particleCount));
+            imageRows = imageCols;
+
+            const cx = model.center.x, cy = model.center.y, cz = model.center.z;
+            const s = model.scale;
+
+            if (model.type === 'glb') {
+                const { tris, cdf, totalArea } = model;
+                const nTris = tris.length;
+
+                for (let i = 0; i < config.particleCount; i++) {
+                    const i3 = i * 3;
+                    // Binary search CDF for area-weighted triangle
+                    const target = Math.random() * totalArea;
+                    let lo = 0, hi = nTris - 1;
+                    while (lo < hi) {
+                        const mid = (lo + hi) >> 1;
+                        if (cdf[mid] < target) lo = mid + 1;
+                        else hi = mid;
+                    }
+                    const tri = tris[lo];
+
+                    // Uniform random point on triangle
+                    let r1 = Math.sqrt(Math.random());
+                    let r2 = Math.random();
+                    const w0 = 1 - r1;
+                    const w1 = r1 * (1 - r2);
+                    const w2 = r1 * r2;
+
+                    positionsImage[i3] = (w0 * tri.ax + w1 * tri.bx + w2 * tri.cx - cx) * s;
+                    positionsImage[i3 + 1] = (w0 * tri.ay + w1 * tri.by + w2 * tri.cy - cy) * s;
+                    positionsImage[i3 + 2] = (w0 * tri.az + w1 * tri.bz + w2 * tri.cz - cz) * s;
+
+                    let cr = tri.matColor[0], cg = tri.matColor[1], cb = tri.matColor[2];
+                    if (tri.texInfo) {
+                        const u = ((w0 * tri.u0 + w1 * tri.u1 + w2 * tri.u2) % 1 + 1) % 1;
+                        const vRaw = ((w0 * tri.v0 + w1 * tri.v1 + w2 * tri.v2) % 1 + 1) % 1;
+                        const v = tri.texInfo.flipY ? (1 - vRaw) : vRaw;
+                        const tx = Math.min(tri.texInfo.width - 1, Math.floor(u * tri.texInfo.width));
+                        const ty = Math.min(tri.texInfo.height - 1, Math.floor(v * tri.texInfo.height));
+                        const tidx = (ty * tri.texInfo.width + tx) * 4;
+                        cr *= tri.texInfo.data[tidx] / 255;
+                        cg *= tri.texInfo.data[tidx + 1] / 255;
+                        cb *= tri.texInfo.data[tidx + 2] / 255;
+                    } else if (tri.c0) {
+                        cr *= w0 * tri.c0[0] + w1 * tri.c1[0] + w2 * tri.c2[0];
+                        cg *= w0 * tri.c0[1] + w1 * tri.c1[1] + w2 * tri.c2[1];
+                        cb *= w0 * tri.c0[2] + w1 * tri.c1[2] + w2 * tri.c2[2];
+                    }
+
+                    // Slight saturation boost so 3D star sculpture glows vividly
+                    const lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb;
+                    const sat = 1.35;
+                    colorsImage[i3] = Math.max(0, Math.min(1, lum + (cr - lum) * sat));
+                    colorsImage[i3 + 1] = Math.max(0, Math.min(1, lum + (cg - lum) * sat));
+                    colorsImage[i3 + 2] = Math.max(0, Math.min(1, lum + (cb - lum) * sat));
+                }
+            } else if (model.type === 'ply') {
+                const { posArray, colArray, count } = model;
+                for (let i = 0; i < config.particleCount; i++) {
+                    const i3 = i * 3;
+                    const src = (i < count) ? i : Math.floor(Math.random() * count);
+                    const s3 = src * 3;
+                    const jitter = i < count ? 0 : 0.08;
+
+                    positionsImage[i3] = (posArray[s3] - cx) * s + (Math.random() - 0.5) * jitter;
+                    positionsImage[i3 + 1] = (posArray[s3 + 1] - cy) * s + (Math.random() - 0.5) * jitter;
+                    positionsImage[i3 + 2] = (posArray[s3 + 2] - cz) * s + (Math.random() - 0.5) * jitter;
+
+                    if (colArray) {
+                        colorsImage[i3] = colArray[s3];
+                        colorsImage[i3 + 1] = colArray[s3 + 1];
+                        colorsImage[i3 + 2] = colArray[s3 + 2];
+                    } else {
+                        colorsImage[i3] = 0.45;
+                        colorsImage[i3 + 1] = 0.82;
+                        colorsImage[i3 + 2] = 1.0;
+                    }
+                }
+            }
+
+            imageLoaded = true;
+            updateImageModeButtons();
+            if (shouldMorph) {
+                morphTo('image');
+            }
+        }
 
         function buildImageFromElement(img, shouldMorph) {
             const ratio = img.width / img.height;
             const is3D = imageMode === '3d';
-            // In 3D mode, reserve 28% of particles for extrapolated 3D side walls & rounded back volume
-            const frontBudget = is3D ? Math.floor(config.particleCount * 0.72) : config.particleCount;
 
-            let rows = Math.floor(Math.sqrt(frontBudget / ratio));
+            let rows = Math.floor(Math.sqrt(config.particleCount / ratio));
             let cols = Math.floor(rows * ratio);
 
-            if (rows * cols > frontBudget) {
-                rows = Math.floor(frontBudget / cols);
+            if (rows * cols > config.particleCount) {
+                rows = Math.floor(config.particleCount / cols);
             }
             if (rows < 1) rows = 1;
             if (cols < 1) cols = 1;
@@ -1067,62 +1200,45 @@
                 const data = imageData.data;
 
                 colorsImage = new Float32Array(config.particleCount * 3);
-                const sharpen = 0.08; // Gentle unsharp mask for crisp edges without amplifying grain
-                const totalPixels = Math.min(rows * cols, frontBudget);
+                const sharpen = 0.08;
+                const totalPixels = Math.min(rows * cols, config.particleCount);
 
-                // 1. Build luminance buffer (used for shadow fade, saturation, and fallback depth)
                 const lumMap = new Float32Array(rows * cols);
                 for (let i = 0; i < totalPixels; i++) {
                     const i4 = i * 4;
                     lumMap[i] = (0.2126 * data[i4] + 0.7152 * data[i4 + 1] + 0.0722 * data[i4 + 2]) / 255;
                 }
 
-                // 2. Build depthMap when in 3D mode (AI depth if ready, otherwise 2-pass blurred luminance)
-                const useAI = is3D && lastAIDepthMap !== null;
                 const depthMap = new Float32Array(rows * cols);
-
                 if (is3D) {
-                    if (useAI) {
+                    const tempMap = new Float32Array(rows * cols);
+                    const blurR = 2;
+                    for (let pass = 0; pass < 2; pass++) {
+                        const src = pass === 0 ? lumMap : depthMap;
                         for (let row = 0; row < rows; row++) {
-                            const v = row / (rows - 1 || 1);
+                            const rowOff = row * cols;
                             for (let col = 0; col < cols; col++) {
-                                const u = col / (cols - 1 || 1);
-                                depthMap[row * cols + col] = sampleBilinearDepth(lastAIDepthMap, u, v);
+                                let sum = 0, cnt = 0;
+                                const c0 = Math.max(0, col - blurR);
+                                const c1 = Math.min(cols - 1, col + blurR);
+                                for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
+                                tempMap[rowOff + col] = sum / cnt;
                             }
                         }
-                    } else {
-                        const tempMap = new Float32Array(rows * cols);
-                        const blurR = 2;
-                        for (let pass = 0; pass < 2; pass++) {
-                            const src = pass === 0 ? lumMap : depthMap;
-                            for (let row = 0; row < rows; row++) {
-                                const rowOff = row * cols;
-                                for (let col = 0; col < cols; col++) {
-                                    let sum = 0, cnt = 0;
-                                    const c0 = Math.max(0, col - blurR);
-                                    const c1 = Math.min(cols - 1, col + blurR);
-                                    for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
-                                    tempMap[rowOff + col] = sum / cnt;
-                                }
-                            }
-                            for (let row = 0; row < rows; row++) {
-                                const r0 = Math.max(0, row - blurR);
-                                const r1 = Math.min(rows - 1, row + blurR);
-                                for (let col = 0; col < cols; col++) {
-                                    let sum = 0, cnt = 0;
-                                    for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
-                                    depthMap[row * cols + col] = sum / cnt;
-                                }
+                        for (let row = 0; row < rows; row++) {
+                            const r0 = Math.max(0, row - blurR);
+                            const r1 = Math.min(rows - 1, row + blurR);
+                            for (let col = 0; col < cols; col++) {
+                                let sum = 0, cnt = 0;
+                                for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
+                                depthMap[row * cols + col] = sum / cnt;
                             }
                         }
                     }
                 }
 
-                // 3. Populate front surface particles
-                const depthAmplitude = useAI ? 15.0 : 8.0;
-                const domeStrength = useAI ? 1.0 : 2.2;
-                const fgIndices = [];
-                const edgeIndices = [];
+                const depthAmplitude = 7.5;
+                const domeStrength = 2.0;
 
                 for (let row = 0; row < rows; row++) {
                     const v = row / (rows - 1 || 1);
@@ -1159,18 +1275,14 @@
                             const d = depthMap[idx];
                             const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                             const relief = (d - 0.5) * depthAmplitude;
-                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.6;
+                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.5;
 
                             if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
                                 const dx = depthMap[idx + 1] - depthMap[idx - 1];
                                 const dy = depthMap[idx + cols] - depthMap[idx - cols];
                                 shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
-                                const grad = Math.abs(dx) + Math.abs(dy);
-                                if (grad > 0.035 && d > 0.22) edgeIndices.push(idx);
                             }
-                            if (d > 0.25) fgIndices.push(idx);
                         } else {
-                            // Original flat 2D star photo
                             positionsImage[idx * 3 + 2] = 0;
                         }
 
@@ -1186,48 +1298,6 @@
                         colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
                     }
                 }
-
-                // 4. In 3D mode, extrapolate rounded 3D back-shell & side walls for full 360° volume
-                if (is3D && fgIndices.length > 0) {
-                    const extraStart = totalPixels;
-                    const extraCount = config.particleCount - extraStart;
-                    const sideCount = edgeIndices.length > 0 ? Math.floor(extraCount * 0.42) : 0;
-                    const backThickness = useAI ? 14.0 : 8.5;
-
-                    for (let k = 0; k < extraCount; k++) {
-                        const i = extraStart + k;
-                        const i3 = i * 3;
-                        const isSide = k < sideCount;
-                        const srcIdx = isSide
-                            ? edgeIndices[Math.floor(Math.random() * edgeIndices.length)]
-                            : fgIndices[Math.floor(Math.random() * fgIndices.length)];
-                        const s3 = srcIdx * 3;
-                        const d = depthMap[srcIdx];
-                        const fgAmt = Math.max(0, (d - 0.25) / 0.75);
-                        const zFront = positionsImage[s3 + 2];
-                        const zBack = zFront - Math.pow(fgAmt, 0.75) * backThickness;
-
-                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
-                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
-
-                        if (isSide) {
-                            // Bridge front-to-back along steep silhouette edges
-                            const t = Math.random();
-                            positionsImage[i3 + 2] = zFront + (zBack - zFront) * t;
-                            const sideDim = 0.85 - 0.20 * t;
-                            colorsImage[i3] = colorsImage[s3] * sideDim;
-                            colorsImage[i3 + 1] = colorsImage[s3 + 1] * sideDim;
-                            colorsImage[i3 + 2] = colorsImage[s3 + 2] * sideDim;
-                        } else {
-                            // Rounded back surface for complete 360° volumetric shape
-                            positionsImage[i3 + 2] = zBack + (Math.random() - 0.5) * 0.8;
-                            const backDim = 0.68;
-                            colorsImage[i3] = colorsImage[s3] * backDim;
-                            colorsImage[i3 + 1] = colorsImage[s3 + 1] * backDim;
-                            colorsImage[i3 + 2] = colorsImage[s3 + 2] * backDim;
-                        }
-                    }
-                }
             } catch (securityError) {
                 console.warn("CORS Security constraint active on local file:// origin. Using dynamic fallback colors.");
                 generateProceduralColors(cols, rows);
@@ -1235,9 +1305,6 @@
             }
 
             imageLoaded = true;
-            document.getElementById('btn-image').style.display = 'inline-block';
-            document.getElementById('btn-mode-3d').style.display = 'inline-block';
-            document.getElementById('btn-mode-original').style.display = 'inline-block';
             updateImageModeButtons();
             if (shouldMorph) {
                 morphTo('image');
@@ -1355,7 +1422,9 @@
 
             calculateGalaxyPositions();
 
-            if (imageLoaded && lastLoadedImg) {
+            if (imageLoaded && uploadedKind === 'model3d' && lastLoadedModel) {
+                buildModelParticles(lastLoadedModel, false);
+            } else if (imageLoaded && lastLoadedImg) {
                 buildImageFromElement(lastLoadedImg, false);
             } else {
                 const dim = Math.floor(Math.sqrt(config.particleCount));
