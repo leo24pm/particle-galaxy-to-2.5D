@@ -302,6 +302,8 @@
         let imageGridSpacing = 0.1;
         let imageCols = 1;
         let imageRows = 1;
+        let imagePlaneWidth = 40;
+        let imagePlaneHeight = 40;
         let isSpinPaused = false;
         let imageMode = '3d'; // '3d' (default: Depth Anything V2 Base) or 'original' (flat 2D)
 
@@ -648,6 +650,8 @@
             }
 
             // World-space distance between adjacent pixel centers for sharp tiling
+            imagePlaneWidth = width;
+            imagePlaneHeight = height;
             const cellW = width / Math.max(cols, 1);
             const cellH = height / Math.max(rows, 1);
             imageGridSpacing = Math.max(cellW, cellH);
@@ -1390,24 +1394,12 @@
             }
         }
 
-        function mapParticleIndex(i, fromCount, toCount, fromCols, fromRows, toCols, toRows) {
-            if (currentShape === 'image' && imageLoaded) {
-                const fromFront = fromCols * fromRows;
-                const toFront = toCols * toRows;
-                if (i < fromFront) {
-                    const r = Math.floor(i / fromCols);
-                    const c = i % fromCols;
-                    const tr = Math.min(toRows - 1, Math.floor((r / fromRows) * toRows));
-                    const tc = Math.min(toCols - 1, Math.floor((c / fromCols) * toCols));
-                    return tr * toCols + tc;
-                }
-                // Map volume particles proportionally within the volume range (never fly to a corner)
-                const fromExtra = Math.max(1, fromCount - fromFront);
-                const toExtra = Math.max(1, toCount - toFront);
-                const k = i - fromFront;
-                return Math.min(toCount - 1, toFront + Math.floor((k / fromExtra) * toExtra));
-            }
-            return Math.min(toCount - 1, Math.floor((i / fromCount) * toCount));
+        function mapBySpatialXY(x, y, toCols, toRows, toCount) {
+            const u = Math.max(0, Math.min(1, x / (imagePlaneWidth || 40) + 0.5));
+            const v = Math.max(0, Math.min(1, 0.5 - y / (imagePlaneHeight || 40)));
+            const tc = Math.min(toCols - 1, Math.floor(u * toCols));
+            const tr = Math.min(toRows - 1, Math.floor(v * toRows));
+            return Math.min(toCount - 1, tr * toCols + tc);
         }
 
         window.setParticleCount = function(newCount) {
@@ -1478,9 +1470,12 @@
                 } else {
                     const snapPos = posArr.slice(0, prevCount * 3);
                     const snapCol = colArr.slice(0, prevCount * 3);
+                    targetPosArr.set(targetState.positions, 0);
+                    targetColArr.set(targetState.colors, 0);
                     for (let i = 0; i < newCount; i++) {
-                        const srcIdx = mapParticleIndex(i, newCount, prevCount, imageCols, imageRows, prevCols, prevRows);
                         const i3 = i * 3;
+                        // Start every new particle at the exact nearest old particle by (x, y) — pure local split!
+                        const srcIdx = mapBySpatialXY(targetPosArr[i3], targetPosArr[i3 + 1], prevCols, prevRows, prevCount);
                         const s3 = srcIdx * 3;
                         posArr[i3] = snapPos[s3];
                         posArr[i3 + 1] = snapPos[s3 + 1];
@@ -1491,8 +1486,6 @@
                         startAlphaArr[i] = 1.0;
                         targetAlphaArr[i] = 1.0;
                     }
-                    targetPosArr.set(targetState.positions, 0);
-                    targetColArr.set(targetState.colors, 0);
                 }
 
                 uploadRange(posAttr, newCount);
@@ -1542,8 +1535,9 @@
                     }
                 } else {
                     for (let i = 0; i < prevCount; i++) {
-                        const dstIdx = mapParticleIndex(i, prevCount, newCount, prevCols, prevRows, imageCols, imageRows);
                         const i3 = i * 3;
+                        // Merge every old particle into the exact nearest new particle by (x, y) — pure local merge!
+                        const dstIdx = mapBySpatialXY(posArr[i3], posArr[i3 + 1], imageCols, imageRows, newCount);
                         const d3 = dstIdx * 3;
                         targetPosArr[i3] = targetState.positions[d3];
                         targetPosArr[i3 + 1] = targetState.positions[d3 + 1];
@@ -1828,7 +1822,11 @@
                 material.uniforms.uPixelRatio.value = renderer.getPixelRatio();
             }
         }
-        function onMouseDown(event) { isDragging = true; previousMousePosition = { x: event.clientX, y: event.clientY }; }
+        function onMouseDown(event) {
+            if (event.target.closest('button')) return;
+            isDragging = true;
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
         function onMouseUp() { isDragging = false; }
         function onMouseMove(event) {
             if (!isDragging) return;
