@@ -310,8 +310,9 @@
         let isSpinPaused = false;
         let imageMode = '3d'; // '3d' (default: Depth Anything V2 Base) or 'original' (flat 2D)
 
-        // Local AI 3D Depth state (runs in a background Web Worker so UI & countdown stay 60fps smooth)
+        // Local AI 3D Depth state (Web Worker on http/https; automatic main-thread fallback on file://)
         let depthWorker = null;
+        let mainThreadEstimator = null;
         let aiDepthLoading = false;
         let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
         let activeUploadToken = 0;
@@ -1064,6 +1065,119 @@
             return depthWorker;
         }
 
+        function smoothAndNormalizeDepth(result) {
+            let raw, dw, dh, stride = 1;
+            if (result.predicted_depth && result.predicted_depth.data && result.predicted_depth.dims) {
+                const dims = result.predicted_depth.dims;
+                dh = dims[dims.length - 2];
+                dw = dims[dims.length - 1];
+                raw = result.predicted_depth.data;
+                stride = 1;
+            } else {
+                const depthImg = result.depth;
+                dw = depthImg.width;
+                dh = depthImg.height;
+                raw = depthImg.data;
+                stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
+            }
+
+            let minV = Infinity, maxV = -Infinity;
+            for (let i = 0; i < dw * dh; i++) {
+                const val = raw[i * stride];
+                if (val < minV) minV = val;
+                if (val > maxV) maxV = val;
+            }
+            const range = (maxV - minV) || 1;
+            const normData = new Float32Array(dw * dh);
+            for (let i = 0; i < dw * dh; i++) {
+                normData[i] = (raw[i * stride] - minV) / range;
+            }
+
+            const tmp = new Float32Array(dw * dh);
+            const blurR = Math.max(2, Math.round(Math.min(dw, dh) * 0.0055));
+            for (let pass = 0; pass < 2; pass++) {
+                for (let y = 0; y < dh; y++) {
+                    const rowOff = y * dw;
+                    for (let x = 0; x < dw; x++) {
+                        let s = 0, c = 0;
+                        const x0 = Math.max(0, x - blurR), x1 = Math.min(dw - 1, x + blurR);
+                        for (let xx = x0; xx <= x1; xx++) { s += normData[rowOff + xx]; c++; }
+                        tmp[rowOff + x] = s / c;
+                    }
+                }
+                for (let y = 0; y < dh; y++) {
+                    const y0 = Math.max(0, y - blurR), y1 = Math.min(dh - 1, y + blurR);
+                    for (let x = 0; x < dw; x++) {
+                        let s = 0, c = 0;
+                        for (let yy = y0; yy <= y1; yy++) { s += tmp[yy * dw + x]; c++; }
+                        normData[y * dw + x] = s / c;
+                    }
+                }
+            }
+            return { data: normData, width: dw, height: dh };
+        }
+
+        async function runAIDepthOnMainThread(token, dataUrl, btn3d, finish) {
+            try {
+                if (!mainThreadEstimator) {
+                    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+                    env.allowLocalModels = false;
+                    // Disable Cache API on file:// opaque origins so Chrome/Edge don't throw SecurityError
+                    if (window.location.protocol === 'file:') {
+                        env.useBrowserCache = false;
+                    }
+                    const onProgress = (info) => {
+                        if (btn3d && info && typeof info.progress === 'number') {
+                            const remaining = Math.max(1, 100 - Math.round(info.progress));
+                            btn3d.textContent = `3D ${remaining}`;
+                        }
+                    };
+                    if (navigator.gpu) {
+                        try {
+                            mainThreadEstimator = await pipeline(
+                                'depth-estimation',
+                                'onnx-community/depth-anything-v2-base',
+                                { dtype: 'q4f16', device: 'webgpu', progress_callback: onProgress }
+                            );
+                        } catch (gpuErr) {
+                            mainThreadEstimator = await pipeline(
+                                'depth-estimation',
+                                'onnx-community/depth-anything-v2-base',
+                                { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                            );
+                        }
+                    } else {
+                        mainThreadEstimator = await pipeline(
+                            'depth-estimation',
+                            'onnx-community/depth-anything-v2-base',
+                            { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                        );
+                    }
+                }
+
+                if (token !== activeUploadToken) { finish(); return; }
+                if (btn3d) btn3d.textContent = '3D ...';
+
+                const result = await mainThreadEstimator(dataUrl);
+                if (token !== activeUploadToken) { finish(); return; }
+
+                lastAIDepthMap = smoothAndNormalizeDepth(result);
+                finish();
+                if (imageMode === '3d' && currentShape === 'image') {
+                    buildImageFromElement(lastLoadedImg, false, true);
+                    finishCalculationPacedMorph();
+                }
+            } catch (err) {
+                console.error('Main-thread AI Depth failed:', err);
+                finish();
+                if (aiMorphActive) finishCalculationPacedMorph();
+                if (btn3d) {
+                    btn3d.textContent = '3D (Fallback)';
+                    setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
+                }
+            }
+        }
+
         function runAIDepthForCurrentImage(token) {
             if (!lastLoadedImg || aiDepthLoading) return;
             const btn3d = document.getElementById('btn-mode-3d');
@@ -1096,6 +1210,12 @@
                 tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
                 const dataUrl = tmpCanvas.toDataURL('image/jpeg', 0.92);
 
+                // On file:// (double-clicking index.html), browsers block blob: Web Workers -> run on main thread instead
+                if (window.location.protocol === 'file:') {
+                    runAIDepthOnMainThread(token, dataUrl, btn3d, finish);
+                    return;
+                }
+
                 const worker = getDepthWorker();
                 worker.onmessage = (e) => {
                     const msg = e.data;
@@ -1124,27 +1244,25 @@
                             finishCalculationPacedMorph();
                         }
                     } else if (msg.type === 'error') {
-                        console.error('Local AI Depth estimation failed:', msg.message);
-                        finish();
-                        if (aiMorphActive) {
-                            finishCalculationPacedMorph();
-                        }
-                        if (btn3d) {
-                            btn3d.textContent = '3D (Fallback)';
-                            setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
-                        }
+                        console.error('Worker AI Depth failed, trying main thread:', msg.message);
+                        runAIDepthOnMainThread(token, dataUrl, btn3d, finish);
                     }
                 };
                 worker.onerror = (err) => {
-                    console.error('Depth worker error:', err);
-                    finish();
-                    if (aiMorphActive) finishCalculationPacedMorph();
+                    console.error('Depth worker error, trying main thread:', err);
+                    depthWorker = null;
+                    runAIDepthOnMainThread(token, dataUrl, btn3d, finish);
                 };
 
                 worker.postMessage({ token, dataUrl });
             } catch (err) {
-                console.error('Failed to start AI Depth worker:', err);
-                finish();
+                console.error('Failed to start AI Depth worker, trying main thread:', err);
+                const tmpCanvas = document.createElement('canvas');
+                const scale = Math.min(1, 518 / Math.max(lastLoadedImg.width, lastLoadedImg.height));
+                tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
+                tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
+                tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
+                runAIDepthOnMainThread(token, tmpCanvas.toDataURL('image/jpeg', 0.92), btn3d, finish);
             }
         }
 
