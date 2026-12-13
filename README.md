@@ -28,7 +28,7 @@ Using **Depth Anything V2 Base** running locally inside your browser via **Trans
 - **Up to 1,200,000 Interactive WebGL Star Particles** — Switch smoothly between **400,000**, **800,000**, and **1,200,000** stars in real time with zero-clipping GPU split and merge transitions.
 - **100% Client-Side AI Depth Estimation (`Depth Anything V2 Base`)** — Runs inside a background **Web Worker** using `q4f16` on WebGPU (or `q8` on WASM) so the 60fps starfield and live countdown never freeze.
 - **Calculation-Paced Hermite Morphing** — Stars start gathering from the spiral galaxy immediately on upload and seamlessly lock into the AI depth map with continuous speed and acceleration.
-- **Instant `3D` vs. `Original` Mode** — Toggle smoothly between a sculpted 2.5D/3D volumetric star relief and a crisp flat 2D star photo.
+- **Instant `2.5D` vs. `Original` Mode** — Toggle smoothly between a sculpted 2.5D/3D volumetric star relief and a crisp flat 2D star photo.
 - **Realistic Starfield Scintillation** — 30%–70% of stars independently dim (0%–100% brightness) over random `0.1–5.0s` durations and fade curves on the GPU.
 - **Desktop & Mobile Friendly** — Drag & drop or tap **Upload**, orbit freely without resetting your viewing angle, **pinch-to-zoom** on phones, and toggle **Pause / Play Spin** anytime.
 
@@ -42,7 +42,7 @@ Using **Depth Anything V2 Base** running locally inside your browser via **Trans
 | **Rotate 3D View** | Click & Drag | 1-Finger Drag |
 | **Zoom In / Out** | Mouse Scroll | 2-Finger Pinch |
 | **Change Density** | `400,000` / `800,000` / `1,200,000` | `400,000` / `800,000` / `1,200,000` |
-| **Switch Depth Mode** | `3D` / `Original` | `3D` / `Original` |
+| **Switch Depth Mode** | `2.5D` / `Original` | `2.5D` / `Original` |
 | **Toggle Galaxy Spin** | `Pause Spin` / `Play Spin` | `Pause Spin` / `Play Spin` |
 
 ---
