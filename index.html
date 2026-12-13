@@ -242,7 +242,6 @@
             </div>
             <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
-            <button onclick="morphTo('face')">Image</button>
             <button onclick="morphTo('image')" id="btn-image" style="display:none">My Image</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" class="active" style="display:none">3D</button>
             <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
@@ -332,7 +331,6 @@
 
             // 4. Generate Shapes
             calculateGalaxyPositions();
-            calculateFacePositions();
 
             // Default placeholder image grid
             const dim = Math.floor(Math.sqrt(config.particleCount));
@@ -1344,7 +1342,6 @@
             });
 
             calculateGalaxyPositions();
-            calculateFacePositions();
 
             if (imageLoaded && lastLoadedImg) {
                 buildImageFromElement(lastLoadedImg, false);
