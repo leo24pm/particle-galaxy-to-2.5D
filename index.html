@@ -231,10 +231,10 @@
         <button onclick="dismissToast()">Dismiss</button>
     </div>
 
-    <div id="drop-zone-msg">Drop Image or 3D Model (.glb / .ply)</div>
+    <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image or .glb / .ply 3D model!</div>
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
         <input type="file" id="image-upload" accept="image/*,.glb,.gltf,.ply" style="display:none">
         <div class="btn-group">
             <div class="count-group">
@@ -301,13 +301,16 @@
         let currentShape = 'galaxy';
         let imageLoaded = false;
         let lastLoadedImg = null;
-        let lastLoadedModel = null; // { type: 'glb'|'ply', data: ... }
+        let lastLoadedModel = null; // Full 360° 3D model (from Hunyuan3D-2 or direct .glb/.ply)
         let uploadedKind = 'none'; // 'image' | 'model3d' | 'none'
         let imageGridSpacing = 0.1;
         let imageCols = 1;
         let imageRows = 1;
         let isSpinPaused = false;
-        let imageMode = '3d'; // '3d' (gentle relief) or 'original' (flat 2D)
+        let imageMode = '3d'; // '3d' (default: full 360° Hunyuan3D-2) or 'original' (flat 2D)
+        let hunyuanLoading = false;
+        let hunyuanClient = null;
+        let activeUploadToken = 0;
 
         // Initialize the scene
         function init() {
@@ -893,10 +896,15 @@
             reader.onload = (event) => {
                 const img = new Image();
                 img.onload = () => {
+                    activeUploadToken++;
                     lastLoadedImg = img;
                     lastLoadedModel = null;
                     uploadedKind = 'image';
+                    // Show crisp photo immediately while full 360° AI 3D generates in the background
                     buildImageFromElement(img, true);
+                    if (imageMode === '3d') {
+                        runHunyuan3DForCurrentImage(activeUploadToken);
+                    }
                 };
                 img.src = event.target.result;
             };
@@ -911,7 +919,7 @@
             if (btn3d) {
                 btn3d.style.display = showPhotoModes ? 'inline-block' : 'none';
                 btn3d.classList.toggle('active', imageMode === '3d');
-                btn3d.textContent = '3D';
+                if (!hunyuanLoading) btn3d.textContent = '3D';
             }
             if (btnOrig) {
                 btnOrig.style.display = showPhotoModes ? 'inline-block' : 'none';
@@ -923,11 +931,106 @@
             }
         }
 
+        async function runHunyuan3DForCurrentImage(token) {
+            if (!lastLoadedImg || hunyuanLoading) return;
+            const btn3d = document.getElementById('btn-mode-3d');
+            hunyuanLoading = true;
+            if (btn3d) {
+                btn3d.disabled = true;
+                btn3d.textContent = '3D 99';
+            }
+
+            const startMs = performance.now();
+            const countdownTimer = setInterval(() => {
+                if (!btn3d) return;
+                const elapsedSec = (performance.now() - startMs) / 1000;
+                const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 18.0)));
+                btn3d.textContent = `3D ${remaining}`;
+            }, 200);
+
+            try {
+                // Resize photo to max 1024px JPEG blob for fast upload
+                const maxDim = 1024;
+                const scale = Math.min(1, maxDim / Math.max(lastLoadedImg.width, lastLoadedImg.height));
+                const tmpCanvas = document.createElement('canvas');
+                tmpCanvas.width = Math.max(64, Math.round(lastLoadedImg.width * scale));
+                tmpCanvas.height = Math.max(64, Math.round(lastLoadedImg.height * scale));
+                tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
+
+                const imageBlob = await new Promise((resolve) => tmpCanvas.toBlob(resolve, 'image/png'));
+
+                const { Client, handle_file } = await import('https://cdn.jsdelivr.net/npm/@gradio/client/+esm');
+                if (!hunyuanClient) {
+                    hunyuanClient = await Client.connect('tencent/Hunyuan3D-2');
+                }
+
+                const result = await hunyuanClient.predict('/generation_all', {
+                    caption: null,
+                    image: handle_file ? handle_file(imageBlob) : imageBlob,
+                    mv_image_front: null,
+                    mv_image_back: null,
+                    mv_image_left: null,
+                    mv_image_right: null,
+                    steps: 25,
+                    guidance_scale: 5.0,
+                    seed: 1234,
+                    octree_resolution: 256,
+                    check_box_rembg: true,
+                    num_chunks: 8000,
+                    randomize_seed: true
+                });
+
+                // Ignore stale result if user uploaded a newer image
+                if (token !== activeUploadToken) return;
+
+                const dataArr = result && result.data ? result.data : [];
+                // Prefer textured GLB (index 1), fallback to untextured mesh (index 0)
+                const glbInfo = (dataArr[1] && dataArr[1].url) ? dataArr[1] : dataArr[0];
+                if (!glbInfo || !glbInfo.url) {
+                    throw new Error('No 3D GLB returned by Hunyuan3D-2');
+                }
+
+                const resp = await fetch(glbInfo.url);
+                if (!resp.ok) throw new Error(`Failed to fetch GLB (${resp.status})`);
+                const glbBuffer = await resp.arrayBuffer();
+                if (token !== activeUploadToken) return;
+
+                await parseGLBBuffer(glbBuffer, (model) => {
+                    if (token !== activeUploadToken) return;
+                    lastLoadedModel = model;
+                    if (imageMode === '3d') {
+                        buildModelParticles(model, currentShape === 'image');
+                    }
+                });
+            } catch (err) {
+                console.error('Hunyuan3D-2 generation failed:', err);
+                if (btn3d) {
+                    btn3d.textContent = '3D Busy';
+                    setTimeout(() => { if (!hunyuanLoading) updateImageModeButtons(); }, 2500);
+                }
+            } finally {
+                clearInterval(countdownTimer);
+                hunyuanLoading = false;
+                if (btn3d) btn3d.disabled = false;
+                updateImageModeButtons();
+            }
+        }
+
         window.setImageMode = function(mode) {
             if (!lastLoadedImg || uploadedKind !== 'image') return;
             imageMode = mode;
             updateImageModeButtons();
-            buildImageFromElement(lastLoadedImg, true);
+
+            if (mode === '3d') {
+                if (lastLoadedModel) {
+                    buildModelParticles(lastLoadedModel, true);
+                } else {
+                    buildImageFromElement(lastLoadedImg, true);
+                    if (!hunyuanLoading) runHunyuan3DForCurrentImage(activeUploadToken);
+                }
+            } else {
+                buildImageFromElement(lastLoadedImg, true);
+            }
         };
 
         // --- 3D Model (.glb / .gltf / .ply) Parsing & Surface Sampling ---
@@ -949,11 +1052,10 @@
             }
         }
 
-        function processGLBFile(file) {
-            const reader = new FileReader();
-            reader.onload = (event) => {
+        function parseGLBBuffer(arrayBuffer, onReady) {
+            return new Promise((resolve, reject) => {
                 const loader = new THREE.GLTFLoader();
-                loader.parse(event.target.result, '', (gltf) => {
+                loader.parse(arrayBuffer, '', (gltf) => {
                     gltf.scene.updateMatrixWorld(true);
                     const tris = [];
                     const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
@@ -1015,11 +1117,10 @@
                     });
 
                     if (tris.length === 0) {
-                        console.warn('No mesh triangles found in GLB/GLTF file.');
+                        reject(new Error('No mesh triangles found in GLB/GLTF file.'));
                         return;
                     }
 
-                    // Build cumulative area CDF for uniform surface-area sampling
                     const cdf = new Float64Array(tris.length);
                     let totalArea = 0;
                     for (let i = 0; i < tris.length; i++) {
@@ -1033,13 +1134,24 @@
                     box.getSize(size);
                     const scale = 30.0 / (Math.max(size.x, size.y, size.z) || 1);
 
-                    lastLoadedModel = { type: 'glb', tris, cdf, totalArea, center, scale };
+                    const model = { type: 'glb', tris, cdf, totalArea, center, scale };
+                    if (onReady) onReady(model);
+                    resolve(model);
+                }, (err) => {
+                    reject(err);
+                });
+            });
+        }
+
+        function processGLBFile(file) {
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                parseGLBBuffer(event.target.result, (model) => {
+                    lastLoadedModel = model;
                     lastLoadedImg = null;
                     uploadedKind = 'model3d';
-                    buildModelParticles(lastLoadedModel, true);
-                }, (err) => {
-                    console.error('Failed to parse GLB/GLTF:', err);
-                });
+                    buildModelParticles(model, true);
+                }).catch((err) => console.error('Failed to parse GLB/GLTF:', err));
             };
             reader.readAsArrayBuffer(file);
         }
@@ -1422,7 +1534,7 @@
 
             calculateGalaxyPositions();
 
-            if (imageLoaded && uploadedKind === 'model3d' && lastLoadedModel) {
+            if (imageLoaded && lastLoadedModel && (uploadedKind === 'model3d' || imageMode === '3d')) {
                 buildModelParticles(lastLoadedModel, false);
             } else if (imageLoaded && lastLoadedImg) {
                 buildImageFromElement(lastLoadedImg, false);
