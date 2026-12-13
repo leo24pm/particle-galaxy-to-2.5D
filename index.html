@@ -242,7 +242,6 @@
             </div>
             <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
-            <button onclick="morphTo('face')">Image</button>
             <button onclick="morphTo('image')" id="btn-image" style="display:none">My Image</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" class="active" style="display:none">3D</button>
             <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
@@ -332,7 +331,6 @@
 
             // 4. Generate Shapes
             calculateGalaxyPositions();
-            calculateFacePositions();
 
             // Default placeholder image grid
             const dim = Math.floor(Math.sqrt(config.particleCount));
@@ -937,15 +935,18 @@
             aiDepthLoading = true;
             if (btn3d) btn3d.disabled = true;
 
+            let inferTimer = null;
+
             try {
                 if (!depthEstimator) {
-                    if (btn3d) btn3d.textContent = '3D AI...';
+                    if (btn3d) btn3d.textContent = '3D 100';
                     const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
                     env.allowLocalModels = false;
 
                     const onProgress = (info) => {
                         if (btn3d && info && typeof info.progress === 'number') {
-                            btn3d.textContent = `3D ${Math.round(info.progress)}%`;
+                            const remaining = Math.max(1, 100 - Math.round(info.progress));
+                            btn3d.textContent = `3D ${remaining}`;
                         }
                     };
 
@@ -964,7 +965,15 @@
                     }
                 }
 
-                if (btn3d) btn3d.textContent = '3D...';
+                // Live numeric countdown during AI depth inference
+                const startMs = performance.now();
+                if (btn3d) btn3d.textContent = '3D 99';
+                inferTimer = setInterval(() => {
+                    if (!btn3d) return;
+                    const elapsedSec = (performance.now() - startMs) / 1000;
+                    const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 2.2)));
+                    btn3d.textContent = `3D ${remaining}`;
+                }, 100);
 
                 // Downscale to Depth Anything V2 native ~518px for fast, low-memory inference
                 const maxDim = 518;
@@ -1006,6 +1015,7 @@
                     setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
                 }
             } finally {
+                if (inferTimer) clearInterval(inferTimer);
                 aiDepthLoading = false;
                 if (btn3d) btn3d.disabled = false;
                 updateImageModeButtons();
@@ -1346,7 +1356,6 @@
             });
 
             calculateGalaxyPositions();
-            calculateFacePositions();
 
             if (imageLoaded && lastLoadedImg) {
                 buildImageFromElement(lastLoadedImg, false);
