@@ -311,10 +311,14 @@
         let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
         let activeUploadToken = 0;
 
-        // Calculation-paced morph state (smoothly gathers stars while AI depth computes)
+        // Calculation-paced morph state (C1-continuous speed & acceleration across AI handoff)
         let aiMorphActive = false;
         let aiMorphStartMs = 0;
         let aiMorphStartState = null;
+        let aiMorphLastMs = 0;
+        let aiMorphLastP = 0;
+        let aiMorphVel = 0;
+        let aiFinishAnim = null; // { startMs, durationSec, p0, m0 }
 
         // Initialize the scene
         function init() {
@@ -1406,6 +1410,7 @@
 
             TWEEN.removeAll();
             aiMorphActive = false;
+            aiFinishAnim = null;
 
             // Bake live GPU state in-place (zero allocation, zero buffer dispose!)
             const prevCount = prevDrawCount;
@@ -1585,9 +1590,19 @@
             document.getElementById('warning-toast').classList.remove('show');
         };
 
+        function applyMorphProgress(p) {
+            const targetState = getShapeRenderState('image');
+            material.uniforms.uMorph.value = p;
+            material.uniforms.uCrisp.value = aiMorphStartState.crisp + (targetState.crisp - aiMorphStartState.crisp) * p;
+            material.uniforms.uGridSpacing.value = aiMorphStartState.spacing + (targetState.spacing - aiMorphStartState.spacing) * p;
+            material.uniforms.uDotCoverage.value = aiMorphStartState.coverage + (targetState.coverage - aiMorphStartState.coverage) * p;
+            material.uniforms.uAlphaScale.value = aiMorphStartState.alpha + (targetState.alpha - aiMorphStartState.alpha) * p;
+        }
+
         function startCalculationPacedMorph() {
             TWEEN.removeAll();
             aiMorphActive = false;
+            aiFinishAnim = null;
 
             const activeCount = config.particleCount;
             const prevDrawCount = geometry.drawRange.count;
@@ -1624,6 +1639,9 @@
             };
             material.uniforms.uMorph.value = 0;
             aiMorphStartMs = performance.now();
+            aiMorphLastMs = aiMorphStartMs;
+            aiMorphLastP = 0;
+            aiMorphVel = 0;
             aiMorphActive = true;
         }
 
@@ -1637,7 +1655,8 @@
             }
 
             aiMorphActive = false;
-            const currentP = material.uniforms.uMorph.value;
+            const p0 = material.uniforms.uMorph.value;
+            const rem = Math.max(0.01, 1.0 - p0);
 
             // Seamlessly update target Z-depth mid-flight (exact same XY, zero jump!)
             const targetPosAttr = geometry.attributes.aTargetPos;
@@ -1647,32 +1666,17 @@
             uploadRange(targetPosAttr, activeCount);
             uploadRange(targetColAttr, activeCount);
 
-            const remainingMs = Math.max(650, Math.min(1500, Math.round((1.0 - currentP) * 1800)));
-            const animData = {
-                morph: currentP,
-                crisp: material.uniforms.uCrisp.value,
-                spacing: material.uniforms.uGridSpacing.value,
-                coverage: material.uniforms.uDotCoverage.value,
-                alpha: material.uniforms.uAlphaScale.value
-            };
+            // Cubic Hermite finish matching exact current speed v0 -> smooth deceleration to 0 at p=1
+            const v0 = Math.max(0.05, aiMorphVel);
+            const durationSec = Math.max(0.75, Math.min(1.8, (1.8 * rem) / Math.max(v0, 0.28)));
+            const m0 = Math.min(v0 * durationSec, 2.4 * rem); // monotonic, no overshoot
 
-            new TWEEN.Tween(animData)
-                .to({
-                    morph: 1,
-                    crisp: targetState.crisp,
-                    spacing: targetState.spacing,
-                    coverage: targetState.coverage,
-                    alpha: targetState.alpha
-                }, remainingMs)
-                .easing(TWEEN.Easing.Cubic.Out)
-                .onUpdate(() => {
-                    material.uniforms.uMorph.value = animData.morph;
-                    material.uniforms.uCrisp.value = animData.crisp;
-                    material.uniforms.uGridSpacing.value = animData.spacing;
-                    material.uniforms.uDotCoverage.value = animData.coverage;
-                    material.uniforms.uAlphaScale.value = animData.alpha;
-                })
-                .start();
+            aiFinishAnim = {
+                startMs: performance.now(),
+                durationSec,
+                p0,
+                m0
+            };
         }
 
         window.morphTo = function(shape, durationMs) {
@@ -1681,6 +1685,7 @@
 
             TWEEN.removeAll();
             aiMorphActive = false;
+            aiFinishAnim = null;
 
             const activeCount = config.particleCount;
             const prevDrawCount = geometry.drawRange.count;
@@ -1755,14 +1760,28 @@
             TWEEN.update();
 
             if (aiMorphActive && aiMorphStartState) {
-                const elapsedSec = (performance.now() - aiMorphStartMs) / 1000;
-                const p = 0.78 * (1.0 - Math.exp(-elapsedSec / 1.8));
-                const targetState = getShapeRenderState('image');
-                material.uniforms.uMorph.value = p;
-                material.uniforms.uCrisp.value = aiMorphStartState.crisp + (targetState.crisp - aiMorphStartState.crisp) * p;
-                material.uniforms.uGridSpacing.value = aiMorphStartState.spacing + (targetState.spacing - aiMorphStartState.spacing) * p;
-                material.uniforms.uDotCoverage.value = aiMorphStartState.coverage + (targetState.coverage - aiMorphStartState.coverage) * p;
-                material.uniforms.uAlphaScale.value = aiMorphStartState.alpha + (targetState.alpha - aiMorphStartState.alpha) * p;
+                const now = performance.now();
+                const elapsedSec = (now - aiMorphStartMs) / 1000;
+                const dt = Math.max(0.001, (now - aiMorphLastMs) / 1000);
+                // Smooth S-curve ease-in (zero initial velocity, continuous glide up to ~0.75)
+                const u = 1.0 - Math.exp(-elapsedSec / 2.1);
+                const p = 0.75 * (u * u * (3.0 - 2.0 * u));
+                aiMorphVel = (p - aiMorphLastP) / dt;
+                aiMorphLastP = p;
+                aiMorphLastMs = now;
+                applyMorphProgress(p);
+            } else if (aiFinishAnim && aiMorphStartState) {
+                const elapsedSec = (performance.now() - aiFinishAnim.startMs) / 1000;
+                const s = Math.min(1.0, elapsedSec / aiFinishAnim.durationSec);
+                const s2 = s * s, s3 = s2 * s;
+                const h00 = 2 * s3 - 3 * s2 + 1;
+                const h10 = s3 - 2 * s2 + s;
+                const h01 = -2 * s3 + 3 * s2;
+                const p = Math.min(1.0, h00 * aiFinishAnim.p0 + h10 * aiFinishAnim.m0 + h01);
+                applyMorphProgress(p);
+                if (s >= 1.0) {
+                    aiFinishAnim = null;
+                }
             }
 
             if (material && material.uniforms) {
