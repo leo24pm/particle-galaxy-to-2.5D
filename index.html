@@ -242,6 +242,7 @@
             </div>
             <button onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
+            <button onclick="morphTo('face')">Image</button>
             <button onclick="morphTo('image')" id="btn-image" style="display:none">My Image</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" class="active" style="display:none">3D</button>
             <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
@@ -331,6 +332,7 @@
 
             // 4. Generate Shapes
             calculateGalaxyPositions();
+            calculateFacePositions();
 
             // Default placeholder image grid
             const dim = Math.floor(Math.sqrt(config.particleCount));
@@ -935,18 +937,15 @@
             aiDepthLoading = true;
             if (btn3d) btn3d.disabled = true;
 
-            let inferTimer = null;
-
             try {
                 if (!depthEstimator) {
-                    if (btn3d) btn3d.textContent = '3D 100';
+                    if (btn3d) btn3d.textContent = '3D AI...';
                     const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
                     env.allowLocalModels = false;
 
                     const onProgress = (info) => {
                         if (btn3d && info && typeof info.progress === 'number') {
-                            const remaining = Math.max(1, 100 - Math.round(info.progress));
-                            btn3d.textContent = `3D ${remaining}`;
+                            btn3d.textContent = `3D ${Math.round(info.progress)}%`;
                         }
                     };
 
@@ -965,15 +964,7 @@
                     }
                 }
 
-                // Live numeric countdown during AI depth inference
-                const startMs = performance.now();
-                if (btn3d) btn3d.textContent = '3D 99';
-                inferTimer = setInterval(() => {
-                    if (!btn3d) return;
-                    const elapsedSec = (performance.now() - startMs) / 1000;
-                    const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 2.2)));
-                    btn3d.textContent = `3D ${remaining}`;
-                }, 100);
+                if (btn3d) btn3d.textContent = '3D...';
 
                 // Downscale to Depth Anything V2 native ~518px for fast, low-memory inference
                 const maxDim = 518;
@@ -1015,7 +1006,6 @@
                     setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
                 }
             } finally {
-                if (inferTimer) clearInterval(inferTimer);
                 aiDepthLoading = false;
                 if (btn3d) btn3d.disabled = false;
                 updateImageModeButtons();
@@ -1119,9 +1109,10 @@
                 }
 
                 // 3. Populate front surface particles
-                const depthAmplitude = useAI ? 14.0 : 8.0;
-                const domeStrength = useAI ? 0.8 : 2.2;
+                const depthAmplitude = useAI ? 15.0 : 8.0;
+                const domeStrength = useAI ? 1.0 : 2.2;
                 const fgIndices = [];
+                const edgeIndices = [];
 
                 for (let row = 0; row < rows; row++) {
                     const v = row / (rows - 1 || 1);
@@ -1153,43 +1144,27 @@
                             b += lapB * sharpen;
                         }
 
-                        const lum = lumMap[idx];
                         let shade = 1.0;
-                        let isFlyingEdge = false;
-
                         if (is3D) {
                             const d = depthMap[idx];
                             const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                             const relief = (d - 0.5) * depthAmplitude;
-                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.5;
+                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.6;
 
                             if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
                                 const dx = depthMap[idx + 1] - depthMap[idx - 1];
                                 const dy = depthMap[idx + cols] - depthMap[idx - cols];
                                 shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
                                 const grad = Math.abs(dx) + Math.abs(dy);
-                                // Suppress "flying pixels" along steep foreground/background depth cliffs
-                                if (grad > 0.11) {
-                                    isFlyingEdge = true;
-                                }
+                                if (grad > 0.035 && d > 0.22) edgeIndices.push(idx);
                             }
-                            if (!isFlyingEdge && d > 0.25 && lum > 0.08) {
-                                fgIndices.push(idx);
-                            }
+                            if (d > 0.25) fgIndices.push(idx);
                         } else {
                             // Original flat 2D star photo
                             positionsImage[idx * 3 + 2] = 0;
                         }
 
-                        if (isFlyingEdge) {
-                            // Hide flying edge pixels cleanly offscreen to prevent Z-streaking
-                            positionsImage[idx * 3 + 2] = -5000;
-                            colorsImage[idx * 3] = 0;
-                            colorsImage[idx * 3 + 1] = 0;
-                            colorsImage[idx * 3 + 2] = 0;
-                            continue;
-                        }
-
+                        const lum = lumMap[idx];
                         const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
                         const sat = 1.45;
                         const sr = lum + (r - lum) * sat;
@@ -1202,32 +1177,45 @@
                     }
                 }
 
-                // 4. In 3D mode, build a smooth rounded 3D back-shell (no horizontal side-wall streak lines)
+                // 4. In 3D mode, extrapolate rounded 3D back-shell & side walls for full 360° volume
                 if (is3D && fgIndices.length > 0) {
                     const extraStart = totalPixels;
                     const extraCount = config.particleCount - extraStart;
-                    const backThickness = useAI ? 9.0 : 6.0;
+                    const sideCount = edgeIndices.length > 0 ? Math.floor(extraCount * 0.42) : 0;
+                    const backThickness = useAI ? 14.0 : 8.5;
 
                     for (let k = 0; k < extraCount; k++) {
                         const i = extraStart + k;
                         const i3 = i * 3;
-                        const srcIdx = fgIndices[Math.floor(Math.random() * fgIndices.length)];
+                        const isSide = k < sideCount;
+                        const srcIdx = isSide
+                            ? edgeIndices[Math.floor(Math.random() * edgeIndices.length)]
+                            : fgIndices[Math.floor(Math.random() * fgIndices.length)];
                         const s3 = srcIdx * 3;
                         const d = depthMap[srcIdx];
-                        // Smoothly taper thickness to 0 at silhouette edges so front & back curve together seamlessly
                         const fgAmt = Math.max(0, (d - 0.25) / 0.75);
-                        const thickness = Math.sin(fgAmt * Math.PI * 0.5) * backThickness;
                         const zFront = positionsImage[s3 + 2];
-                        const zBack = zFront - thickness;
+                        const zBack = zFront - Math.pow(fgAmt, 0.75) * backThickness;
 
-                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.6;
-                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.6;
-                        positionsImage[i3 + 2] = zBack + (Math.random() - 0.5) * 0.7;
+                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
+                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
 
-                        const backDim = 0.58;
-                        colorsImage[i3] = colorsImage[s3] * backDim;
-                        colorsImage[i3 + 1] = colorsImage[s3 + 1] * backDim;
-                        colorsImage[i3 + 2] = colorsImage[s3 + 2] * backDim;
+                        if (isSide) {
+                            // Bridge front-to-back along steep silhouette edges
+                            const t = Math.random();
+                            positionsImage[i3 + 2] = zFront + (zBack - zFront) * t;
+                            const sideDim = 0.85 - 0.20 * t;
+                            colorsImage[i3] = colorsImage[s3] * sideDim;
+                            colorsImage[i3 + 1] = colorsImage[s3 + 1] * sideDim;
+                            colorsImage[i3 + 2] = colorsImage[s3 + 2] * sideDim;
+                        } else {
+                            // Rounded back surface for complete 360° volumetric shape
+                            positionsImage[i3 + 2] = zBack + (Math.random() - 0.5) * 0.8;
+                            const backDim = 0.68;
+                            colorsImage[i3] = colorsImage[s3] * backDim;
+                            colorsImage[i3 + 1] = colorsImage[s3 + 1] * backDim;
+                            colorsImage[i3 + 2] = colorsImage[s3 + 2] * backDim;
+                        }
                     }
                 }
             } catch (securityError) {
@@ -1356,6 +1344,7 @@
             });
 
             calculateGalaxyPositions();
+            calculateFacePositions();
 
             if (imageLoaded && lastLoadedImg) {
                 buildImageFromElement(lastLoadedImg, false);
