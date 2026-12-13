@@ -311,6 +311,11 @@
         let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
         let activeUploadToken = 0;
 
+        // Calculation-paced morph state (smoothly gathers stars while AI depth computes)
+        let aiMorphActive = false;
+        let aiMorphStartMs = 0;
+        let aiMorphStartState = null;
+
         // Initialize the scene
         function init() {
             const container = document.getElementById('canvas-container');
@@ -893,9 +898,12 @@
                     activeUploadToken++;
                     lastLoadedImg = img;
                     lastAIDepthMap = null;
-                    buildImageFromElement(img, true);
                     if (imageMode === '3d') {
+                        buildImageFromElement(img, false, false);
+                        startCalculationPacedMorph();
                         runAIDepthForCurrentImage(activeUploadToken);
+                    } else {
+                        buildImageFromElement(img, true, false);
                     }
                 };
                 img.src = event.target.result;
@@ -1066,12 +1074,16 @@
                     } else if (msg.type === 'done') {
                         lastAIDepthMap = { data: msg.data, width: msg.width, height: msg.height };
                         finish();
-                        if (imageMode === '3d') {
-                            buildImageFromElement(lastLoadedImg, currentShape === 'image', true);
+                        if (imageMode === '3d' && currentShape === 'image') {
+                            buildImageFromElement(lastLoadedImg, false, true);
+                            finishCalculationPacedMorph();
                         }
                     } else if (msg.type === 'error') {
                         console.error('Local AI Depth estimation failed:', msg.message);
                         finish();
+                        if (aiMorphActive) {
+                            finishCalculationPacedMorph();
+                        }
                         if (btn3d) {
                             btn3d.textContent = '3D (Fallback)';
                             setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
@@ -1081,6 +1093,7 @@
                 worker.onerror = (err) => {
                     console.error('Depth worker error:', err);
                     finish();
+                    if (aiMorphActive) finishCalculationPacedMorph();
                 };
 
                 worker.postMessage({ token, dataUrl });
@@ -1248,7 +1261,7 @@
                             if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
                                 const dx = depthMap[idx + 1] - depthMap[idx - 1];
                                 const dy = depthMap[idx + cols] - depthMap[idx - cols];
-                                shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
+                                shade = Math.max(0.94, Math.min(1.08, 1.0 + (dx * 0.5 - dy * 0.6)));
                             }
                             // Use luminance-only mask so fgIndices is 100% identical before & after AI depth (zero ghost shift)
                             if (lum > 0.06) {
@@ -1392,6 +1405,7 @@
             if (newCount === config.particleCount && prevDrawCount === newCount) return;
 
             TWEEN.removeAll();
+            aiMorphActive = false;
 
             // Bake live GPU state in-place (zero allocation, zero buffer dispose!)
             const prevCount = prevDrawCount;
@@ -1571,11 +1585,102 @@
             document.getElementById('warning-toast').classList.remove('show');
         };
 
+        function startCalculationPacedMorph() {
+            TWEEN.removeAll();
+            aiMorphActive = false;
+
+            const activeCount = config.particleCount;
+            const prevDrawCount = geometry.drawRange.count;
+            bakeCurrentGeometryState(Math.max(prevDrawCount, activeCount));
+
+            currentShape = 'image';
+            const targetState = getShapeRenderState('image');
+
+            const posAttr = geometry.attributes.position;
+            const targetPosAttr = geometry.attributes.aTargetPos;
+            const colAttr = geometry.attributes.color;
+            const targetColAttr = geometry.attributes.aTargetColor;
+            const startAlphaAttr = geometry.attributes.aStartAlpha;
+            const targetAlphaAttr = geometry.attributes.aTargetAlpha;
+
+            targetPosAttr.array.set(targetState.positions, 0);
+            targetColAttr.array.set(targetState.colors, 0);
+            startAlphaAttr.array.fill(1.0, 0, activeCount);
+            targetAlphaAttr.array.fill(1.0, 0, activeCount);
+
+            uploadRange(posAttr, activeCount);
+            uploadRange(targetPosAttr, activeCount);
+            uploadRange(colAttr, activeCount);
+            uploadRange(targetColAttr, activeCount);
+            uploadRange(startAlphaAttr, activeCount);
+            uploadRange(targetAlphaAttr, activeCount);
+            geometry.setDrawRange(0, activeCount);
+
+            aiMorphStartState = {
+                crisp: material.uniforms.uCrisp.value,
+                spacing: material.uniforms.uGridSpacing.value,
+                coverage: material.uniforms.uDotCoverage.value,
+                alpha: material.uniforms.uAlphaScale.value
+            };
+            material.uniforms.uMorph.value = 0;
+            aiMorphStartMs = performance.now();
+            aiMorphActive = true;
+        }
+
+        function finishCalculationPacedMorph() {
+            const activeCount = config.particleCount;
+            const targetState = getShapeRenderState('image');
+
+            if (!aiMorphActive) {
+                morphTo('image', 900);
+                return;
+            }
+
+            aiMorphActive = false;
+            const currentP = material.uniforms.uMorph.value;
+
+            // Seamlessly update target Z-depth mid-flight (exact same XY, zero jump!)
+            const targetPosAttr = geometry.attributes.aTargetPos;
+            const targetColAttr = geometry.attributes.aTargetColor;
+            targetPosAttr.array.set(targetState.positions, 0);
+            targetColAttr.array.set(targetState.colors, 0);
+            uploadRange(targetPosAttr, activeCount);
+            uploadRange(targetColAttr, activeCount);
+
+            const remainingMs = Math.max(650, Math.min(1500, Math.round((1.0 - currentP) * 1800)));
+            const animData = {
+                morph: currentP,
+                crisp: material.uniforms.uCrisp.value,
+                spacing: material.uniforms.uGridSpacing.value,
+                coverage: material.uniforms.uDotCoverage.value,
+                alpha: material.uniforms.uAlphaScale.value
+            };
+
+            new TWEEN.Tween(animData)
+                .to({
+                    morph: 1,
+                    crisp: targetState.crisp,
+                    spacing: targetState.spacing,
+                    coverage: targetState.coverage,
+                    alpha: targetState.alpha
+                }, remainingMs)
+                .easing(TWEEN.Easing.Cubic.Out)
+                .onUpdate(() => {
+                    material.uniforms.uMorph.value = animData.morph;
+                    material.uniforms.uCrisp.value = animData.crisp;
+                    material.uniforms.uGridSpacing.value = animData.spacing;
+                    material.uniforms.uDotCoverage.value = animData.coverage;
+                    material.uniforms.uAlphaScale.value = animData.alpha;
+                })
+                .start();
+        }
+
         window.morphTo = function(shape, durationMs) {
             if (shape === currentShape && shape !== 'image') return;
             if (shape === 'image' && !imageLoaded) return;
 
             TWEEN.removeAll();
+            aiMorphActive = false;
 
             const activeCount = config.particleCount;
             const prevDrawCount = geometry.drawRange.count;
@@ -1648,6 +1753,17 @@
         function animate() {
             requestAnimationFrame(animate);
             TWEEN.update();
+
+            if (aiMorphActive && aiMorphStartState) {
+                const elapsedSec = (performance.now() - aiMorphStartMs) / 1000;
+                const p = 0.78 * (1.0 - Math.exp(-elapsedSec / 1.8));
+                const targetState = getShapeRenderState('image');
+                material.uniforms.uMorph.value = p;
+                material.uniforms.uCrisp.value = aiMorphStartState.crisp + (targetState.crisp - aiMorphStartState.crisp) * p;
+                material.uniforms.uGridSpacing.value = aiMorphStartState.spacing + (targetState.spacing - aiMorphStartState.spacing) * p;
+                material.uniforms.uDotCoverage.value = aiMorphStartState.coverage + (targetState.coverage - aiMorphStartState.coverage) * p;
+                material.uniforms.uAlphaScale.value = aiMorphStartState.alpha + (targetState.alpha - aiMorphStartState.alpha) * p;
+            }
 
             if (material && material.uniforms) {
                 material.uniforms.uTime.value = performance.now() * 0.001;
