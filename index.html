@@ -1151,11 +1151,27 @@
                 const depthMap = new Float32Array(rows * cols);
                 if (is3D) {
                     if (useAI) {
+                        const rawDepth = new Float32Array(rows * cols);
                         for (let row = 0; row < rows; row++) {
                             const v = row / (rows - 1 || 1);
                             for (let col = 0; col < cols; col++) {
                                 const u = col / (cols - 1 || 1);
-                                depthMap[row * cols + col] = sampleBilinearDepth(lastAIDepthMap, u, v);
+                                rawDepth[row * cols + col] = sampleBilinearDepth(lastAIDepthMap, u, v);
+                            }
+                        }
+                        // One gentle 3x3 smoothing pass prevents cliff artifacts without punching holes in faces
+                        for (let row = 0; row < rows; row++) {
+                            const r0 = Math.max(0, row - 1), r1 = Math.min(rows - 1, row + 1);
+                            for (let col = 0; col < cols; col++) {
+                                const c0 = Math.max(0, col - 1), c1 = Math.min(cols - 1, col + 1);
+                                let sum = 0, cnt = 0;
+                                for (let rr = r0; rr <= r1; rr++) {
+                                    for (let cc = c0; cc <= c1; cc++) {
+                                        sum += rawDepth[rr * cols + cc];
+                                        cnt++;
+                                    }
+                                }
+                                depthMap[row * cols + col] = sum / cnt;
                             }
                         }
                     } else {
@@ -1222,36 +1238,24 @@
 
                         const lum = lumMap[idx];
                         let shade = 1.0;
-                        let isFlyingEdge = false;
 
                         if (is3D) {
                             const d = depthMap[idx];
                             const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                             const relief = (d - 0.5) * depthAmplitude;
-                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.45;
+                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.4;
 
                             if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
                                 const dx = depthMap[idx + 1] - depthMap[idx - 1];
                                 const dy = depthMap[idx + cols] - depthMap[idx - cols];
                                 shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
-                                // Filter out flying pixels along steep foreground/background depth cliffs
-                                if (useAI && (Math.abs(dx) + Math.abs(dy)) > 0.10) {
-                                    isFlyingEdge = true;
-                                }
                             }
-                            if (is3D && !isFlyingEdge && d > 0.25 && lum > 0.08) {
+                            // Use luminance-only mask so fgIndices is 100% identical before & after AI depth (zero ghost shift)
+                            if (lum > 0.06) {
                                 fgIndices.push(idx);
                             }
                         } else {
                             positionsImage[idx * 3 + 2] = 0;
-                        }
-
-                        if (isFlyingEdge) {
-                            positionsImage[idx * 3 + 2] = -5000;
-                            colorsImage[idx * 3] = 0;
-                            colorsImage[idx * 3 + 1] = 0;
-                            colorsImage[idx * 3 + 2] = 0;
-                            continue;
                         }
 
                         const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
@@ -1266,7 +1270,7 @@
                     }
                 }
 
-                // Continuous solid volumetric thickness right behind the front surface (consistent before & after AI depth)
+                // Continuous solid volumetric thickness right behind the front surface (zero XY movement on AI refine)
                 if (is3D && fgIndices.length > 0) {
                     const extraStart = totalPixels;
                     const extraCount = config.particleCount - extraStart;
@@ -1275,11 +1279,10 @@
                     for (let k = 0; k < extraCount; k++) {
                         const i = extraStart + k;
                         const i3 = i * 3;
-                        // Deterministic mapping so volume particles stay in place when AI depth refines Z
                         const srcIdx = fgIndices[Math.floor((k / extraCount) * fgIndices.length)];
                         const s3 = srcIdx * 3;
                         const d = depthMap[srcIdx];
-                        const fgAmt = Math.max(0, (d - 0.25) / 0.75);
+                        const fgAmt = Math.max(0, (d - 0.20) / 0.80);
 
                         const t = Math.pow(((k * 0.6180339887) % 1), 1.35);
                         const thickness = Math.sin(fgAmt * Math.PI * 0.5) * maxVolumeDepth;
