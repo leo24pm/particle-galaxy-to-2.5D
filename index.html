@@ -1067,7 +1067,7 @@
                         lastAIDepthMap = { data: msg.data, width: msg.width, height: msg.height };
                         finish();
                         if (imageMode === '3d') {
-                            buildImageFromElement(lastLoadedImg, currentShape === 'image');
+                            buildImageFromElement(lastLoadedImg, currentShape === 'image', true);
                         }
                     } else if (msg.type === 'error') {
                         console.error('Local AI Depth estimation failed:', msg.message);
@@ -1103,12 +1103,12 @@
             }
         };
 
-        function buildImageFromElement(img, shouldMorph) {
+        function buildImageFromElement(img, shouldMorph, isDepthRefine) {
             const ratio = img.width / img.height;
             const is3D = imageMode === '3d';
             const useAI = is3D && lastAIDepthMap !== null;
-            // In AI 3D mode, reserve 22% of particles for a clean, smoothly tapered rounded back-shell
-            const frontBudget = useAI ? Math.floor(config.particleCount * 0.78) : config.particleCount;
+            // Always use the same frontBudget in 3D mode so AI depth refines Z in-place without re-constructing the grid
+            const frontBudget = is3D ? Math.floor(config.particleCount * 0.82) : config.particleCount;
 
             let rows = Math.floor(Math.sqrt(frontBudget / ratio));
             let cols = Math.floor(rows * ratio);
@@ -1119,7 +1119,10 @@
             if (rows < 1) rows = 1;
             if (cols < 1) cols = 1;
 
-            calculatePlanePositions(cols, rows, ratio);
+            // Keep exact (x, y) positions when refining Z with AI depth so particles only glide along Z
+            if (!isDepthRefine || imageCols !== cols || imageRows !== rows) {
+                calculatePlanePositions(cols, rows, ratio);
+            }
 
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
@@ -1236,7 +1239,7 @@
                                     isFlyingEdge = true;
                                 }
                             }
-                            if (useAI && !isFlyingEdge && d > 0.25 && lum > 0.08) {
+                            if (is3D && !isFlyingEdge && d > 0.25 && lum > 0.08) {
                                 fgIndices.push(idx);
                             }
                         } else {
@@ -1263,27 +1266,27 @@
                     }
                 }
 
-                // Continuous solid volumetric thickness right behind the front surface (no detached double-ghost shell)
-                if (useAI && fgIndices.length > 0) {
+                // Continuous solid volumetric thickness right behind the front surface (consistent before & after AI depth)
+                if (is3D && fgIndices.length > 0) {
                     const extraStart = totalPixels;
                     const extraCount = config.particleCount - extraStart;
-                    const maxVolumeDepth = 2.8;
+                    const maxVolumeDepth = useAI ? 2.8 : 1.8;
 
                     for (let k = 0; k < extraCount; k++) {
                         const i = extraStart + k;
                         const i3 = i * 3;
-                        const srcIdx = fgIndices[Math.floor(Math.random() * fgIndices.length)];
+                        // Deterministic mapping so volume particles stay in place when AI depth refines Z
+                        const srcIdx = fgIndices[Math.floor((k / extraCount) * fgIndices.length)];
                         const s3 = srcIdx * 3;
                         const d = depthMap[srcIdx];
                         const fgAmt = Math.max(0, (d - 0.25) / 0.75);
 
-                        // Fill continuously from front surface inward (0..thickness) instead of a detached back copy
-                        const t = Math.pow(Math.random(), 1.35);
+                        const t = Math.pow(((k * 0.6180339887) % 1), 1.35);
                         const thickness = Math.sin(fgAmt * Math.PI * 0.5) * maxVolumeDepth;
                         const zVol = positionsImage[s3 + 2] - t * thickness;
 
-                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
-                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
+                        positionsImage[i3] = positionsImage[s3];
+                        positionsImage[i3 + 1] = positionsImage[s3 + 1];
                         positionsImage[i3 + 2] = zVol;
 
                         const volDim = 0.78 - 0.35 * t;
@@ -1301,7 +1304,7 @@
             imageLoaded = true;
             updateImageModeButtons();
             if (shouldMorph) {
-                morphTo('image');
+                morphTo('image', isDepthRefine ? 900 : 1800);
             }
         }
 
@@ -1565,7 +1568,7 @@
             document.getElementById('warning-toast').classList.remove('show');
         };
 
-        window.morphTo = function(shape) {
+        window.morphTo = function(shape, durationMs) {
             if (shape === currentShape && shape !== 'image') return;
             if (shape === 'image' && !imageLoaded) return;
 
@@ -1615,7 +1618,7 @@
                         spacing: targetState.spacing,
                         coverage: targetState.coverage,
                         alpha: targetState.alpha
-                    }, 1800)
+                    }, durationMs || 1800)
                     .easing(TWEEN.Easing.Cubic.InOut)
                     .onUpdate(() => {
                         material.uniforms.uMorph.value = animData.morph;
