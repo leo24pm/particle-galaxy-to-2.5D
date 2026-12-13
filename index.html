@@ -765,18 +765,21 @@
                         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
                         gl_Position = projectionMatrix * mvPosition;
 
-                        // Realistic per-particle random star dimming: each star independently dims 20%-60% for 0.1-3.0s
+                        // Realistic per-particle star dimming: 40%-80% of particles randomly dim (0%-100% brightness) for 0.1-3.0s
                         float seed = aScale * 97.31;
-                        float period = 3.2 + hash12(vec2(seed, 1.7)) * 4.8; // 3.2..8.0s cycle
+                        float dimDurBase = 0.1 + hash12(vec2(seed, 1.7)) * 2.9; // 0.1..3.0s
+                        float period = dimDurBase + 0.15 + hash12(vec2(seed, 3.1)) * 0.65;
                         float phase = hash12(vec2(seed, 4.3)) * 100.0;
                         float tLocal = uTime + phase;
                         float cycleIdx = floor(tLocal / period);
                         float cycleElapsed = tLocal - cycleIdx * period;
 
+                        // Smoothly varying fraction (40%..80%) of particles participating
+                        float activeShare = 0.40 + 0.40 * (0.5 + 0.5 * sin(uTime * 0.43 + cos(uTime * 0.21) * 1.7));
                         float trigger = hash12(vec2(seed, cycleIdx * 0.37 + 2.1));
                         float dimFactor = 1.0;
-                        if (trigger < 0.45) {
-                            float dimDur = 0.1 + hash12(vec2(seed, cycleIdx * 0.73 + 5.9)) * 2.9; // 0.1..3.0s
+                        if (trigger < activeShare) {
+                            float dimDur = min(period, 0.1 + hash12(vec2(seed, cycleIdx * 0.73 + 5.9)) * 2.9); // 0.1..3.0s
                             if (cycleElapsed < dimDur) {
                                 float dimAmount = hash12(vec2(seed, cycleIdx * 1.13 + 9.4)); // 0%..100% dimming (0%..100% brightness)
                                 float env = sin(3.14159265 * (cycleElapsed / dimDur));
