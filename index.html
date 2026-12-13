@@ -1474,12 +1474,12 @@
                     targetColArr.set(targetState.colors, 0);
                     for (let i = 0; i < newCount; i++) {
                         const i3 = i * 3;
-                        // Start every new particle at the exact nearest old particle by (x, y) — pure local split!
+                        // Start every new particle at the exact nearest old particle's (x, y), keeping Z steady (no Z-ghosting)
                         const srcIdx = mapBySpatialXY(targetPosArr[i3], targetPosArr[i3 + 1], prevCols, prevRows, prevCount);
                         const s3 = srcIdx * 3;
                         posArr[i3] = snapPos[s3];
                         posArr[i3 + 1] = snapPos[s3 + 1];
-                        posArr[i3 + 2] = snapPos[s3 + 2];
+                        posArr[i3 + 2] = targetPosArr[i3 + 2];
                         colArr[i3] = snapCol[s3];
                         colArr[i3 + 1] = snapCol[s3 + 1];
                         colArr[i3 + 2] = snapCol[s3 + 2];
@@ -1536,12 +1536,12 @@
                 } else {
                     for (let i = 0; i < prevCount; i++) {
                         const i3 = i * 3;
-                        // Merge every old particle into the exact nearest new particle by (x, y) — pure local merge!
+                        // Merge every old particle into the exact nearest new particle's (x, y), keeping Z steady (no Z-ghosting)
                         const dstIdx = mapBySpatialXY(posArr[i3], posArr[i3 + 1], imageCols, imageRows, newCount);
                         const d3 = dstIdx * 3;
                         targetPosArr[i3] = targetState.positions[d3];
                         targetPosArr[i3 + 1] = targetState.positions[d3 + 1];
-                        targetPosArr[i3 + 2] = targetState.positions[d3 + 2];
+                        targetPosArr[i3 + 2] = posArr[i3 + 2];
                         targetColArr[i3] = targetState.colors[d3];
                         targetColArr[i3 + 1] = targetState.colors[d3 + 1];
                         targetColArr[i3 + 2] = targetState.colors[d3 + 2];
