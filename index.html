@@ -303,7 +303,13 @@
         let imageCols = 1;
         let imageRows = 1;
         let isSpinPaused = false;
-        let imageMode = '3d'; // '3d' (default: smooth 3D relief) or 'original' (flat 2D)
+        let imageMode = '3d'; // '3d' (default: Depth Anything V2 Base) or 'original' (flat 2D)
+
+        // Local AI 3D Depth state (Depth Anything V2 Base, lazy-loaded in browser)
+        let depthEstimator = null;
+        let aiDepthLoading = false;
+        let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
+        let activeUploadToken = 0;
 
         // Initialize the scene
         function init() {
@@ -884,12 +890,33 @@
             reader.onload = (event) => {
                 const img = new Image();
                 img.onload = () => {
+                    activeUploadToken++;
                     lastLoadedImg = img;
+                    lastAIDepthMap = null;
                     buildImageFromElement(img, true);
+                    if (imageMode === '3d') {
+                        runAIDepthForCurrentImage(activeUploadToken);
+                    }
                 };
                 img.src = event.target.result;
             };
             reader.readAsDataURL(file);
+        }
+
+        function sampleBilinearDepth(map, u, v) {
+            const { data, width, height } = map;
+            const fx = Math.max(0, Math.min(width - 1, u * (width - 1)));
+            const fy = Math.max(0, Math.min(height - 1, v * (height - 1)));
+            const x0 = Math.floor(fx), y0 = Math.floor(fy);
+            const x1 = Math.min(width - 1, x0 + 1), y1 = Math.min(height - 1, y0 + 1);
+            const tx = fx - x0, ty = fy - y0;
+
+            const v00 = data[y0 * width + x0];
+            const v10 = data[y0 * width + x1];
+            const v01 = data[y1 * width + x0];
+            const v11 = data[y1 * width + x1];
+
+            return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
         }
 
         function updateImageModeButtons() {
@@ -899,7 +926,7 @@
             if (btn3d) {
                 btn3d.style.display = imageLoaded ? 'inline-block' : 'none';
                 btn3d.classList.toggle('active', imageMode === '3d');
-                btn3d.textContent = '3D';
+                if (!aiDepthLoading) btn3d.textContent = '3D';
             }
             if (btnOrig) {
                 btnOrig.style.display = imageLoaded ? 'inline-block' : 'none';
@@ -911,22 +938,136 @@
             }
         }
 
+        async function runAIDepthForCurrentImage(token) {
+            if (!lastLoadedImg || aiDepthLoading) return;
+            const btn3d = document.getElementById('btn-mode-3d');
+            aiDepthLoading = true;
+            if (btn3d) btn3d.disabled = true;
+
+            let inferTimer = null;
+
+            try {
+                if (!depthEstimator) {
+                    if (btn3d) btn3d.textContent = '3D 100';
+                    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+                    env.allowLocalModels = false;
+
+                    const onProgress = (info) => {
+                        if (btn3d && info && typeof info.progress === 'number') {
+                            const remaining = Math.max(1, 100 - Math.round(info.progress));
+                            btn3d.textContent = `3D ${remaining}`;
+                        }
+                    };
+
+                    if (navigator.gpu) {
+                        try {
+                            depthEstimator = await pipeline(
+                                'depth-estimation',
+                                'onnx-community/depth-anything-v2-base',
+                                { dtype: 'q4f16', device: 'webgpu', progress_callback: onProgress }
+                            );
+                        } catch (gpuErr) {
+                            depthEstimator = await pipeline(
+                                'depth-estimation',
+                                'onnx-community/depth-anything-v2-base',
+                                { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                            );
+                        }
+                    } else {
+                        depthEstimator = await pipeline(
+                            'depth-estimation',
+                            'onnx-community/depth-anything-v2-base',
+                            { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                        );
+                    }
+                }
+
+                if (token !== activeUploadToken) return;
+
+                // Live numeric countdown during local AI inference
+                const startMs = performance.now();
+                if (btn3d) btn3d.textContent = '3D 99';
+                inferTimer = setInterval(() => {
+                    if (!btn3d) return;
+                    const elapsedSec = (performance.now() - startMs) / 1000;
+                    const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 2.8)));
+                    btn3d.textContent = `3D ${remaining}`;
+                }, 100);
+
+                // Downscale for fast, low-memory inference (384px on phones, 518px on desktop)
+                const isMobileDevice = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+                const maxDim = isMobileDevice ? 384 : 518;
+                const scale = Math.min(1, maxDim / Math.max(lastLoadedImg.width, lastLoadedImg.height));
+                const tmpCanvas = document.createElement('canvas');
+                tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
+                tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
+                tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
+
+                const result = await depthEstimator(tmpCanvas.toDataURL('image/jpeg', 0.92));
+                if (token !== activeUploadToken) return;
+
+                const depthImg = result.depth;
+                const dw = depthImg.width;
+                const dh = depthImg.height;
+                const raw = depthImg.data;
+                const stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
+
+                let minV = Infinity, maxV = -Infinity;
+                for (let i = 0; i < dw * dh; i++) {
+                    const val = raw[i * stride];
+                    if (val < minV) minV = val;
+                    if (val > maxV) maxV = val;
+                }
+                const range = (maxV - minV) || 1;
+                const normData = new Float32Array(dw * dh);
+                for (let i = 0; i < dw * dh; i++) {
+                    normData[i] = (raw[i * stride] - minV) / range;
+                }
+
+                lastAIDepthMap = { data: normData, width: dw, height: dh };
+
+                if (imageMode === '3d') {
+                    buildImageFromElement(lastLoadedImg, currentShape === 'image');
+                }
+            } catch (err) {
+                console.error('Local AI Depth estimation failed:', err);
+                if (btn3d) {
+                    btn3d.textContent = '3D (Fallback)';
+                    setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
+                }
+            } finally {
+                if (inferTimer) clearInterval(inferTimer);
+                aiDepthLoading = false;
+                if (btn3d) btn3d.disabled = false;
+                updateImageModeButtons();
+            }
+        }
+
         window.setImageMode = function(mode) {
             if (!lastLoadedImg) return;
             imageMode = mode;
             updateImageModeButtons();
-            buildImageFromElement(lastLoadedImg, true);
+
+            if (mode === '3d' && !lastAIDepthMap && !aiDepthLoading) {
+                buildImageFromElement(lastLoadedImg, true);
+                runAIDepthForCurrentImage(activeUploadToken);
+            } else {
+                buildImageFromElement(lastLoadedImg, true);
+            }
         };
 
         function buildImageFromElement(img, shouldMorph) {
             const ratio = img.width / img.height;
             const is3D = imageMode === '3d';
+            const useAI = is3D && lastAIDepthMap !== null;
+            // In AI 3D mode, reserve 22% of particles for a clean, smoothly tapered rounded back-shell
+            const frontBudget = useAI ? Math.floor(config.particleCount * 0.78) : config.particleCount;
 
-            let rows = Math.floor(Math.sqrt(config.particleCount / ratio));
+            let rows = Math.floor(Math.sqrt(frontBudget / ratio));
             let cols = Math.floor(rows * ratio);
 
-            if (rows * cols > config.particleCount) {
-                rows = Math.floor(config.particleCount / cols);
+            if (rows * cols > frontBudget) {
+                rows = Math.floor(frontBudget / cols);
             }
             if (rows < 1) rows = 1;
             if (cols < 1) cols = 1;
@@ -949,7 +1090,7 @@
 
                 colorsImage = new Float32Array(config.particleCount * 3);
                 const sharpen = 0.08;
-                const totalPixels = Math.min(rows * cols, config.particleCount);
+                const totalPixels = Math.min(rows * cols, frontBudget);
 
                 const lumMap = new Float32Array(rows * cols);
                 for (let i = 0; i < totalPixels; i++) {
@@ -959,34 +1100,45 @@
 
                 const depthMap = new Float32Array(rows * cols);
                 if (is3D) {
-                    const tempMap = new Float32Array(rows * cols);
-                    const blurR = 2;
-                    for (let pass = 0; pass < 2; pass++) {
-                        const src = pass === 0 ? lumMap : depthMap;
+                    if (useAI) {
                         for (let row = 0; row < rows; row++) {
-                            const rowOff = row * cols;
+                            const v = row / (rows - 1 || 1);
                             for (let col = 0; col < cols; col++) {
-                                let sum = 0, cnt = 0;
-                                const c0 = Math.max(0, col - blurR);
-                                const c1 = Math.min(cols - 1, col + blurR);
-                                for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
-                                tempMap[rowOff + col] = sum / cnt;
+                                const u = col / (cols - 1 || 1);
+                                depthMap[row * cols + col] = sampleBilinearDepth(lastAIDepthMap, u, v);
                             }
                         }
-                        for (let row = 0; row < rows; row++) {
-                            const r0 = Math.max(0, row - blurR);
-                            const r1 = Math.min(rows - 1, row + blurR);
-                            for (let col = 0; col < cols; col++) {
-                                let sum = 0, cnt = 0;
-                                for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
-                                depthMap[row * cols + col] = sum / cnt;
+                    } else {
+                        const tempMap = new Float32Array(rows * cols);
+                        const blurR = 2;
+                        for (let pass = 0; pass < 2; pass++) {
+                            const src = pass === 0 ? lumMap : depthMap;
+                            for (let row = 0; row < rows; row++) {
+                                const rowOff = row * cols;
+                                for (let col = 0; col < cols; col++) {
+                                    let sum = 0, cnt = 0;
+                                    const c0 = Math.max(0, col - blurR);
+                                    const c1 = Math.min(cols - 1, col + blurR);
+                                    for (let c = c0; c <= c1; c++) { sum += src[rowOff + c]; cnt++; }
+                                    tempMap[rowOff + col] = sum / cnt;
+                                }
+                            }
+                            for (let row = 0; row < rows; row++) {
+                                const r0 = Math.max(0, row - blurR);
+                                const r1 = Math.min(rows - 1, row + blurR);
+                                for (let col = 0; col < cols; col++) {
+                                    let sum = 0, cnt = 0;
+                                    for (let r = r0; r <= r1; r++) { sum += tempMap[r * cols + col]; cnt++; }
+                                    depthMap[row * cols + col] = sum / cnt;
+                                }
                             }
                         }
                     }
                 }
 
-                const depthAmplitude = 7.5;
-                const domeStrength = 2.0;
+                const depthAmplitude = useAI ? 14.0 : 7.5;
+                const domeStrength = useAI ? 0.8 : 2.0;
+                const fgIndices = [];
 
                 for (let row = 0; row < rows; row++) {
                     const v = row / (rows - 1 || 1);
@@ -1018,23 +1170,40 @@
                             b += lapB * sharpen;
                         }
 
+                        const lum = lumMap[idx];
                         let shade = 1.0;
+                        let isFlyingEdge = false;
+
                         if (is3D) {
                             const d = depthMap[idx];
                             const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                             const relief = (d - 0.5) * depthAmplitude;
-                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.5;
+                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.45;
 
                             if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
                                 const dx = depthMap[idx + 1] - depthMap[idx - 1];
                                 const dy = depthMap[idx + cols] - depthMap[idx - cols];
                                 shade = Math.max(0.88, Math.min(1.14, 1.0 + (dx * 0.9 - dy * 1.1)));
+                                // Filter out flying pixels along steep foreground/background depth cliffs
+                                if (useAI && (Math.abs(dx) + Math.abs(dy)) > 0.10) {
+                                    isFlyingEdge = true;
+                                }
+                            }
+                            if (useAI && !isFlyingEdge && d > 0.25 && lum > 0.08) {
+                                fgIndices.push(idx);
                             }
                         } else {
                             positionsImage[idx * 3 + 2] = 0;
                         }
 
-                        const lum = lumMap[idx];
+                        if (isFlyingEdge) {
+                            positionsImage[idx * 3 + 2] = -5000;
+                            colorsImage[idx * 3] = 0;
+                            colorsImage[idx * 3 + 1] = 0;
+                            colorsImage[idx * 3 + 2] = 0;
+                            continue;
+                        }
+
                         const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
                         const sat = 1.45;
                         const sr = lum + (r - lum) * sat;
@@ -1044,6 +1213,33 @@
                         colorsImage[idx * 3] = Math.max(0, Math.min(1, sr * shade * shadowFade));
                         colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, sg * shade * shadowFade));
                         colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
+                    }
+                }
+
+                // Smoothly tapered rounded 3D back-shell (zero horizontal Z-streak bars)
+                if (useAI && fgIndices.length > 0) {
+                    const extraStart = totalPixels;
+                    const extraCount = config.particleCount - extraStart;
+                    const backThickness = 8.0;
+
+                    for (let k = 0; k < extraCount; k++) {
+                        const i = extraStart + k;
+                        const i3 = i * 3;
+                        const srcIdx = fgIndices[Math.floor(Math.random() * fgIndices.length)];
+                        const s3 = srcIdx * 3;
+                        const d = depthMap[srcIdx];
+                        const fgAmt = Math.max(0, (d - 0.25) / 0.75);
+                        const thickness = Math.sin(fgAmt * Math.PI * 0.5) * backThickness;
+                        const zBack = positionsImage[s3 + 2] - thickness;
+
+                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.5;
+                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.5;
+                        positionsImage[i3 + 2] = zBack + (Math.random() - 0.5) * 0.6;
+
+                        const backDim = 0.58;
+                        colorsImage[i3] = colorsImage[s3] * backDim;
+                        colorsImage[i3 + 1] = colorsImage[s3 + 1] * backDim;
+                        colorsImage[i3 + 2] = colorsImage[s3 + 2] * backDim;
                     }
                 }
             } catch (securityError) {
