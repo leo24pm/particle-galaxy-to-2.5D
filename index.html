@@ -1251,21 +1251,23 @@
                 const depthAmplitude = useAI ? 14.0 : 7.5;
                 const domeStrength = useAI ? 0.8 : 2.0;
 
-                // Interleave front pixels into 3 equal tiers: 0..400k, 400k..800k, 800k..1.2M
+                // Interleave front pixels into 3 equal tiers with randomized per-block permutations (zero zebra stripes!)
                 const tierFrontCap = Math.floor(totalPixels / 3);
                 const fgTier0Slots = [];
+                const perms = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
 
                 for (let idx = 0; idx < tierFrontCap * 3; idx++) {
-                    const tier = idx % 3; // 0, 1, or 2
                     const slotInTier = Math.floor(idx / 3);
+                    const row = Math.floor(idx / cols);
+                    const col = idx % cols;
+                    const perm = perms[(((slotInTier * 2654435761) ^ (row * 2246822519)) >>> 0) % 6];
+                    const tier = perm[idx % 3]; // 0, 1, or 2 — randomly permuted per 3-pixel block
                     const outIdx = tier * BASE_PARTICLES + slotInTier;
                     const o3 = outIdx * 3;
 
-                    // Parent of tier 1 & 2 is the immediately adjacent tier 0 pixel
+                    // Parent of tier 1 & 2 is the adjacent tier 0 pixel in the same 3-pixel block
                     masterImageParent[outIdx] = slotInTier;
 
-                    const row = Math.floor(idx / cols);
-                    const col = idx % cols;
                     const u = col / (cols - 1 || 1);
                     const v = row / (rows - 1 || 1);
                     const du = u - 0.5;
