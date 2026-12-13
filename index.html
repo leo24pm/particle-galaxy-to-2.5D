@@ -1027,10 +1027,10 @@
                             normData[i] = (raw[i * stride] - minV) / range;
                         }
 
-                        // 3-pass Gaussian-like separable blur on native depth grid melts away all topographic contour rings
+                        // Light 2-pass blur keeps Float32 depth ring-free while preserving sharp 3D edges
                         const tmp = new Float32Array(dw * dh);
-                        const blurR = Math.max(4, Math.round(Math.min(dw, dh) * 0.014));
-                        for (let pass = 0; pass < 3; pass++) {
+                        const blurR = Math.max(2, Math.round(Math.min(dw, dh) * 0.0055));
+                        for (let pass = 0; pass < 2; pass++) {
                             for (let y = 0; y < dh; y++) {
                                 const rowOff = y * dw;
                                 for (let x = 0; x < dw; x++) {
@@ -1282,8 +1282,8 @@
                     }
                 }
 
-                const depthAmplitude = useAI ? 11.5 : 7.5;
-                const domeStrength = useAI ? 0.8 : 2.0;
+                const depthAmplitude = useAI ? 19.0 : 7.5;
+                const domeStrength = useAI ? 0.6 : 2.0;
 
                 // Isotropic random 3-tier assignment (Fisher-Yates shuffle) — eliminates all horizontal/diagonal zebra stripes!
                 const tierFrontCap = Math.floor(totalPixels / 3);
@@ -1377,10 +1377,14 @@
                     if (is3D) {
                         const uj = Math.max(0, Math.min(1, u + jx / width));
                         const vj = Math.max(0, Math.min(1, v - jy / height));
-                        const d = useAI ? sampleBilinearDepth(lastAIDepthMap, uj, vj) : depthMap[idx];
+                        let d = useAI ? sampleBilinearDepth(lastAIDepthMap, uj, vj) : depthMap[idx];
+                        if (useAI) {
+                            // Steepen depth contrast so foreground pops out more sharply
+                            d = Math.max(0, Math.min(1, (d - 0.5) * 1.22 + 0.5));
+                        }
                         const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                         const relief = (d - 0.5) * depthAmplitude;
-                        const microZ = (nextRand() - 0.5) * 0.95;
+                        const microZ = (nextRand() - 0.5) * 0.5;
                         masterImagePos[o3 + 2] = relief + dome + microZ;
 
                         if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
@@ -1408,7 +1412,7 @@
 
                 // Fill remaining slots in each 400k tier with continuous solid 3D volume (or offscreen in Original mode)
                 const extraPerTier = BASE_PARTICLES - tierFrontCap;
-                const maxVolumeDepth = useAI ? 2.8 : 1.8;
+                const maxVolumeDepth = useAI ? 3.8 : 1.8;
 
                 for (let tier = 0; tier < 3; tier++) {
                     const tierBase = tier * BASE_PARTICLES;
