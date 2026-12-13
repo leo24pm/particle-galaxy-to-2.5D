@@ -305,8 +305,8 @@
         let isSpinPaused = false;
         let imageMode = '3d'; // '3d' (default: Depth Anything V2 Base) or 'original' (flat 2D)
 
-        // Local AI 3D Depth state (Depth Anything V2 Base, lazy-loaded in browser)
-        let depthEstimator = null;
+        // Local AI 3D Depth state (runs in a background Web Worker so UI & countdown stay 60fps smooth)
+        let depthWorker = null;
         let aiDepthLoading = false;
         let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
         let activeUploadToken = 0;
@@ -938,62 +938,101 @@
             }
         }
 
-        async function runAIDepthForCurrentImage(token) {
+        function getDepthWorker() {
+            if (depthWorker) return depthWorker;
+            const workerCode = `
+                import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
+                env.allowLocalModels = false;
+                let estimator = null;
+
+                self.onmessage = async (e) => {
+                    const { token, dataUrl } = e.data;
+                    try {
+                        if (!estimator) {
+                            const onProgress = (info) => {
+                                if (info && typeof info.progress === 'number') {
+                                    self.postMessage({ type: 'download', token, progress: info.progress });
+                                }
+                            };
+                            if (self.navigator && self.navigator.gpu) {
+                                try {
+                                    estimator = await pipeline(
+                                        'depth-estimation',
+                                        'onnx-community/depth-anything-v2-base',
+                                        { dtype: 'q4f16', device: 'webgpu', progress_callback: onProgress }
+                                    );
+                                } catch (gpuErr) {
+                                    estimator = await pipeline(
+                                        'depth-estimation',
+                                        'onnx-community/depth-anything-v2-base',
+                                        { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                                    );
+                                }
+                            } else {
+                                estimator = await pipeline(
+                                    'depth-estimation',
+                                    'onnx-community/depth-anything-v2-base',
+                                    { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                                );
+                            }
+                        }
+
+                        self.postMessage({ type: 'infer_start', token });
+                        const result = await estimator(dataUrl);
+                        const depthImg = result.depth;
+                        const dw = depthImg.width;
+                        const dh = depthImg.height;
+                        const raw = depthImg.data;
+                        const stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
+
+                        let minV = Infinity, maxV = -Infinity;
+                        for (let i = 0; i < dw * dh; i++) {
+                            const val = raw[i * stride];
+                            if (val < minV) minV = val;
+                            if (val > maxV) maxV = val;
+                        }
+                        const range = (maxV - minV) || 1;
+                        const normData = new Float32Array(dw * dh);
+                        for (let i = 0; i < dw * dh; i++) {
+                            normData[i] = (raw[i * stride] - minV) / range;
+                        }
+
+                        self.postMessage(
+                            { type: 'done', token, data: normData, width: dw, height: dh },
+                            [normData.buffer]
+                        );
+                    } catch (err) {
+                        self.postMessage({ type: 'error', token, message: String(err) });
+                    }
+                };
+            `;
+            const blob = new Blob([workerCode], { type: 'application/javascript' });
+            depthWorker = new Worker(URL.createObjectURL(blob), { type: 'module' });
+            return depthWorker;
+        }
+
+        function runAIDepthForCurrentImage(token) {
             if (!lastLoadedImg || aiDepthLoading) return;
             const btn3d = document.getElementById('btn-mode-3d');
             aiDepthLoading = true;
-            if (btn3d) btn3d.disabled = true;
+            if (btn3d) {
+                btn3d.disabled = true;
+                btn3d.textContent = '3D 100';
+            }
 
             let inferTimer = null;
 
-            try {
-                if (!depthEstimator) {
-                    if (btn3d) btn3d.textContent = '3D 100';
-                    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
-                    env.allowLocalModels = false;
-
-                    const onProgress = (info) => {
-                        if (btn3d && info && typeof info.progress === 'number') {
-                            const remaining = Math.max(1, 100 - Math.round(info.progress));
-                            btn3d.textContent = `3D ${remaining}`;
-                        }
-                    };
-
-                    if (navigator.gpu) {
-                        try {
-                            depthEstimator = await pipeline(
-                                'depth-estimation',
-                                'onnx-community/depth-anything-v2-base',
-                                { dtype: 'q4f16', device: 'webgpu', progress_callback: onProgress }
-                            );
-                        } catch (gpuErr) {
-                            depthEstimator = await pipeline(
-                                'depth-estimation',
-                                'onnx-community/depth-anything-v2-base',
-                                { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
-                            );
-                        }
-                    } else {
-                        depthEstimator = await pipeline(
-                            'depth-estimation',
-                            'onnx-community/depth-anything-v2-base',
-                            { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
-                        );
-                    }
+            const finish = () => {
+                if (inferTimer) {
+                    clearInterval(inferTimer);
+                    inferTimer = null;
                 }
+                aiDepthLoading = false;
+                if (btn3d) btn3d.disabled = false;
+                updateImageModeButtons();
+            };
 
-                if (token !== activeUploadToken) return;
-
-                // Live numeric countdown during local AI inference
-                const startMs = performance.now();
-                if (btn3d) btn3d.textContent = '3D 99';
-                inferTimer = setInterval(() => {
-                    if (!btn3d) return;
-                    const elapsedSec = (performance.now() - startMs) / 1000;
-                    const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 2.8)));
-                    btn3d.textContent = `3D ${remaining}`;
-                }, 100);
-
+            try {
                 // Downscale for fast, low-memory inference (384px on phones, 518px on desktop)
                 const isMobileDevice = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
                 const maxDim = isMobileDevice ? 384 : 518;
@@ -1002,44 +1041,52 @@
                 tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
                 tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
                 tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
+                const dataUrl = tmpCanvas.toDataURL('image/jpeg', 0.92);
 
-                const result = await depthEstimator(tmpCanvas.toDataURL('image/jpeg', 0.92));
-                if (token !== activeUploadToken) return;
+                const worker = getDepthWorker();
+                worker.onmessage = (e) => {
+                    const msg = e.data;
+                    if (msg.token !== activeUploadToken) return;
 
-                const depthImg = result.depth;
-                const dw = depthImg.width;
-                const dh = depthImg.height;
-                const raw = depthImg.data;
-                const stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
+                    if (msg.type === 'download') {
+                        if (btn3d) {
+                            const remaining = Math.max(1, 100 - Math.round(msg.progress));
+                            btn3d.textContent = `3D ${remaining}`;
+                        }
+                    } else if (msg.type === 'infer_start') {
+                        const startMs = performance.now();
+                        if (btn3d) btn3d.textContent = '3D 99';
+                        if (inferTimer) clearInterval(inferTimer);
+                        inferTimer = setInterval(() => {
+                            if (!btn3d) return;
+                            const elapsedSec = (performance.now() - startMs) / 1000;
+                            const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 3.0)));
+                            btn3d.textContent = `3D ${remaining}`;
+                        }, 100);
+                    } else if (msg.type === 'done') {
+                        lastAIDepthMap = { data: msg.data, width: msg.width, height: msg.height };
+                        finish();
+                        if (imageMode === '3d') {
+                            buildImageFromElement(lastLoadedImg, currentShape === 'image');
+                        }
+                    } else if (msg.type === 'error') {
+                        console.error('Local AI Depth estimation failed:', msg.message);
+                        finish();
+                        if (btn3d) {
+                            btn3d.textContent = '3D (Fallback)';
+                            setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
+                        }
+                    }
+                };
+                worker.onerror = (err) => {
+                    console.error('Depth worker error:', err);
+                    finish();
+                };
 
-                let minV = Infinity, maxV = -Infinity;
-                for (let i = 0; i < dw * dh; i++) {
-                    const val = raw[i * stride];
-                    if (val < minV) minV = val;
-                    if (val > maxV) maxV = val;
-                }
-                const range = (maxV - minV) || 1;
-                const normData = new Float32Array(dw * dh);
-                for (let i = 0; i < dw * dh; i++) {
-                    normData[i] = (raw[i * stride] - minV) / range;
-                }
-
-                lastAIDepthMap = { data: normData, width: dw, height: dh };
-
-                if (imageMode === '3d') {
-                    buildImageFromElement(lastLoadedImg, currentShape === 'image');
-                }
+                worker.postMessage({ token, dataUrl });
             } catch (err) {
-                console.error('Local AI Depth estimation failed:', err);
-                if (btn3d) {
-                    btn3d.textContent = '3D (Fallback)';
-                    setTimeout(() => { if (!aiDepthLoading) updateImageModeButtons(); }, 2000);
-                }
-            } finally {
-                if (inferTimer) clearInterval(inferTimer);
-                aiDepthLoading = false;
-                if (btn3d) btn3d.disabled = false;
-                updateImageModeButtons();
+                console.error('Failed to start AI Depth worker:', err);
+                finish();
             }
         }
 
@@ -1216,11 +1263,11 @@
                     }
                 }
 
-                // Smoothly tapered rounded 3D back-shell (zero horizontal Z-streak bars)
+                // Continuous solid volumetric thickness right behind the front surface (no detached double-ghost shell)
                 if (useAI && fgIndices.length > 0) {
                     const extraStart = totalPixels;
                     const extraCount = config.particleCount - extraStart;
-                    const backThickness = 8.0;
+                    const maxVolumeDepth = 2.8;
 
                     for (let k = 0; k < extraCount; k++) {
                         const i = extraStart + k;
@@ -1229,17 +1276,20 @@
                         const s3 = srcIdx * 3;
                         const d = depthMap[srcIdx];
                         const fgAmt = Math.max(0, (d - 0.25) / 0.75);
-                        const thickness = Math.sin(fgAmt * Math.PI * 0.5) * backThickness;
-                        const zBack = positionsImage[s3 + 2] - thickness;
 
-                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.5;
-                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.5;
-                        positionsImage[i3 + 2] = zBack + (Math.random() - 0.5) * 0.6;
+                        // Fill continuously from front surface inward (0..thickness) instead of a detached back copy
+                        const t = Math.pow(Math.random(), 1.35);
+                        const thickness = Math.sin(fgAmt * Math.PI * 0.5) * maxVolumeDepth;
+                        const zVol = positionsImage[s3 + 2] - t * thickness;
 
-                        const backDim = 0.58;
-                        colorsImage[i3] = colorsImage[s3] * backDim;
-                        colorsImage[i3 + 1] = colorsImage[s3 + 1] * backDim;
-                        colorsImage[i3 + 2] = colorsImage[s3 + 2] * backDim;
+                        positionsImage[i3] = positionsImage[s3] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
+                        positionsImage[i3 + 1] = positionsImage[s3 + 1] + (Math.random() - 0.5) * imageGridSpacing * 1.4;
+                        positionsImage[i3 + 2] = zVol;
+
+                        const volDim = 0.78 - 0.35 * t;
+                        colorsImage[i3] = colorsImage[s3] * volDim;
+                        colorsImage[i3 + 1] = colorsImage[s3 + 1] * volDim;
+                        colorsImage[i3 + 2] = colorsImage[s3 + 2] * volDim;
                     }
                 }
             } catch (securityError) {
