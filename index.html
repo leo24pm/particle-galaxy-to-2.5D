@@ -765,8 +765,8 @@
                         vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
                         gl_Position = projectionMatrix * mvPosition;
 
-                        // Realistic random star dimming: random locations dim by 20%-60% for 0.1-3.0s
-                        float seed = fract(aScale * 73.19 + dot(pos.xy, vec2(0.0137, 0.0293)));
+                        // Realistic per-particle random star dimming: each star independently dims 20%-60% for 0.1-3.0s
+                        float seed = aScale * 97.31;
                         float period = 3.2 + hash12(vec2(seed, 1.7)) * 4.8; // 3.2..8.0s cycle
                         float phase = hash12(vec2(seed, 4.3)) * 100.0;
                         float tLocal = uTime + phase;
