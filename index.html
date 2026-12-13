@@ -1027,10 +1027,10 @@
                             normData[i] = (raw[i * stride] - minV) / range;
                         }
 
-                        // Gentle 2-pass separable blur on native depth grid for glass-smooth 3D contours
+                        // 3-pass Gaussian-like separable blur on native depth grid melts away all topographic contour rings
                         const tmp = new Float32Array(dw * dh);
-                        const blurR = 2;
-                        for (let pass = 0; pass < 2; pass++) {
+                        const blurR = Math.max(4, Math.round(Math.min(dw, dh) * 0.014));
+                        for (let pass = 0; pass < 3; pass++) {
                             for (let y = 0; y < dh; y++) {
                                 const rowOff = y * dw;
                                 for (let x = 0; x < dw; x++) {
@@ -1282,7 +1282,7 @@
                     }
                 }
 
-                const depthAmplitude = useAI ? 14.0 : 7.5;
+                const depthAmplitude = useAI ? 11.5 : 7.5;
                 const domeStrength = useAI ? 0.8 : 2.0;
 
                 // Isotropic random 3-tier assignment (Fisher-Yates shuffle) — eliminates all horizontal/diagonal zebra stripes!
@@ -1375,10 +1375,12 @@
                     let shade = 1.0;
 
                     if (is3D) {
-                        const d = depthMap[idx];
+                        const uj = Math.max(0, Math.min(1, u + jx / width));
+                        const vj = Math.max(0, Math.min(1, v - jy / height));
+                        const d = useAI ? sampleBilinearDepth(lastAIDepthMap, uj, vj) : depthMap[idx];
                         const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                         const relief = (d - 0.5) * depthAmplitude;
-                        const microZ = (nextRand() - 0.5) * 0.65;
+                        const microZ = (nextRand() - 0.5) * 0.95;
                         masterImagePos[o3 + 2] = relief + dome + microZ;
 
                         if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
