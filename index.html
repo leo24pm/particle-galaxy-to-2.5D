@@ -998,11 +998,22 @@
 
                         self.postMessage({ type: 'infer_start', token });
                         const result = await estimator(dataUrl);
-                        const depthImg = result.depth;
-                        const dw = depthImg.width;
-                        const dh = depthImg.height;
-                        const raw = depthImg.data;
-                        const stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
+
+                        // Prefer unquantized 32-bit Float32 predicted_depth tensor (eliminates 8-bit contour zebra bands!)
+                        let raw, dw, dh, stride = 1;
+                        if (result.predicted_depth && result.predicted_depth.data && result.predicted_depth.dims) {
+                            const dims = result.predicted_depth.dims;
+                            dh = dims[dims.length - 2];
+                            dw = dims[dims.length - 1];
+                            raw = result.predicted_depth.data;
+                            stride = 1;
+                        } else {
+                            const depthImg = result.depth;
+                            dw = depthImg.width;
+                            dh = depthImg.height;
+                            raw = depthImg.data;
+                            stride = Math.max(1, Math.floor(raw.length / (dw * dh)));
+                        }
 
                         let minV = Infinity, maxV = -Infinity;
                         for (let i = 0; i < dw * dh; i++) {
@@ -1014,6 +1025,29 @@
                         const normData = new Float32Array(dw * dh);
                         for (let i = 0; i < dw * dh; i++) {
                             normData[i] = (raw[i * stride] - minV) / range;
+                        }
+
+                        // Gentle 2-pass separable blur on native depth grid for glass-smooth 3D contours
+                        const tmp = new Float32Array(dw * dh);
+                        const blurR = 2;
+                        for (let pass = 0; pass < 2; pass++) {
+                            for (let y = 0; y < dh; y++) {
+                                const rowOff = y * dw;
+                                for (let x = 0; x < dw; x++) {
+                                    let s = 0, c = 0;
+                                    const x0 = Math.max(0, x - blurR), x1 = Math.min(dw - 1, x + blurR);
+                                    for (let xx = x0; xx <= x1; xx++) { s += normData[rowOff + xx]; c++; }
+                                    tmp[rowOff + x] = s / c;
+                                }
+                            }
+                            for (let y = 0; y < dh; y++) {
+                                const y0 = Math.max(0, y - blurR), y1 = Math.min(dh - 1, y + blurR);
+                                for (let x = 0; x < dw; x++) {
+                                    let s = 0, c = 0;
+                                    for (let yy = y0; yy <= y1; yy++) { s += tmp[yy * dw + x]; c++; }
+                                    normData[y * dw + x] = s / c;
+                                }
+                            }
                         }
 
                         self.postMessage(
