@@ -282,6 +282,9 @@
         let masterGalaxyPos = null;
         let masterGalaxyCol = null;
         let masterGalaxyParent = null;
+        let masterImagePos = null;
+        let masterImageCol = null;
+        let masterImageParent = null;
         let masterFacePos = null;
         let masterFaceCol = null;
 
@@ -1124,12 +1127,18 @@
             }
         };
 
+        function getImageSpacingForCount(count) {
+            return imageGridSpacing * Math.sqrt(MAX_PARTICLES / Math.max(1, count));
+        }
+
         function buildImageFromElement(img, shouldMorph, isDepthRefine) {
             const ratio = img.width / img.height;
             const is3D = imageMode === '3d';
             const useAI = is3D && lastAIDepthMap !== null;
-            // Always use the same frontBudget in 3D mode so AI depth refines Z in-place without re-constructing the grid
-            const frontBudget = is3D ? Math.floor(config.particleCount * 0.82) : config.particleCount;
+
+            // Build all 1,200,000 particles into 3 spatially interleaved tiers (400k + 400k + 400k)
+            // so switching 400k <-> 800k <-> 1.2M splits/merges smoothly with zero clipping or re-gridding!
+            const frontBudget = is3D ? Math.floor(MAX_PARTICLES * 0.82) : MAX_PARTICLES;
 
             let rows = Math.floor(Math.sqrt(frontBudget / ratio));
             let cols = Math.floor(rows * ratio);
@@ -1140,9 +1149,28 @@
             if (rows < 1) rows = 1;
             if (cols < 1) cols = 1;
 
-            // Keep exact (x, y) positions when refining Z with AI depth so particles only glide along Z
-            if (!isDepthRefine || imageCols !== cols || imageRows !== rows) {
-                calculatePlanePositions(cols, rows, ratio);
+            let width, height;
+            const maxSize = 40;
+            if (ratio >= 1) {
+                width = maxSize;
+                height = maxSize / ratio;
+            } else {
+                width = maxSize * ratio;
+                height = maxSize;
+            }
+
+            imagePlaneWidth = width;
+            imagePlaneHeight = height;
+            imageCols = cols;
+            imageRows = rows;
+            const cellW = width / Math.max(cols, 1);
+            const cellH = height / Math.max(rows, 1);
+            imageGridSpacing = Math.max(cellW, cellH);
+
+            if (!masterImagePos) {
+                masterImagePos = new Float32Array(MAX_PARTICLES * 3);
+                masterImageCol = new Float32Array(MAX_PARTICLES * 3);
+                masterImageParent = new Uint32Array(MAX_PARTICLES);
             }
 
             const canvas = document.createElement('canvas');
@@ -1150,7 +1178,6 @@
             canvas.width = cols;
             canvas.height = rows;
 
-            // High-quality downsampling for maximum detail preservation
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, 0, 0, cols, rows);
@@ -1159,7 +1186,6 @@
                 const imageData = ctx.getImageData(0, 0, cols, rows);
                 const data = imageData.data;
 
-                colorsImage = new Float32Array(config.particleCount * 3);
                 const sharpen = 0.08;
                 const totalPixels = Math.min(rows * cols, frontBudget);
 
@@ -1180,7 +1206,6 @@
                                 rawDepth[row * cols + col] = sampleBilinearDepth(lastAIDepthMap, u, v);
                             }
                         }
-                        // One gentle 3x3 smoothing pass prevents cliff artifacts without punching holes in faces
                         for (let row = 0; row < rows; row++) {
                             const r0 = Math.max(0, row - 1), r1 = Math.min(rows - 1, row + 1);
                             for (let col = 0; col < cols; col++) {
@@ -1225,100 +1250,127 @@
 
                 const depthAmplitude = useAI ? 14.0 : 7.5;
                 const domeStrength = useAI ? 0.8 : 2.0;
-                const fgIndices = [];
 
-                for (let row = 0; row < rows; row++) {
+                // Interleave front pixels into 3 equal tiers: 0..400k, 400k..800k, 800k..1.2M
+                const tierFrontCap = Math.floor(totalPixels / 3);
+                const fgTier0Slots = [];
+
+                for (let idx = 0; idx < tierFrontCap * 3; idx++) {
+                    const tier = idx % 3; // 0, 1, or 2
+                    const slotInTier = Math.floor(idx / 3);
+                    const outIdx = tier * BASE_PARTICLES + slotInTier;
+                    const o3 = outIdx * 3;
+
+                    // Parent of tier 1 & 2 is the immediately adjacent tier 0 pixel
+                    masterImageParent[outIdx] = slotInTier;
+
+                    const row = Math.floor(idx / cols);
+                    const col = idx % cols;
+                    const u = col / (cols - 1 || 1);
                     const v = row / (rows - 1 || 1);
+                    const du = u - 0.5;
                     const dv = v - 0.5;
-                    for (let col = 0; col < cols; col++) {
-                        const idx = row * cols + col;
-                        if (idx >= totalPixels) break;
 
-                        const u = col / (cols - 1 || 1);
-                        const du = u - 0.5;
+                    // Deterministic sub-cell jitter (consistent on AI Z-refine so XY never shifts)
+                    const jx = (((idx * 0.6180339887) % 1) - 0.5) * 0.44 * cellW;
+                    const jy = (((idx * 0.7548776662) % 1) - 0.5) * 0.44 * cellH;
+                    masterImagePos[o3] = du * width + jx;
+                    masterImagePos[o3 + 1] = -dv * height + jy;
 
-                        const i4 = idx * 4;
-                        let r = data[i4] / 255;
-                        let g = data[i4 + 1] / 255;
-                        let b = data[i4 + 2] / 255;
+                    const i4 = idx * 4;
+                    let r = data[i4] / 255;
+                    let g = data[i4 + 1] / 255;
+                    let b = data[i4 + 2] / 255;
+
+                    if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
+                        const l = (idx - 1) * 4;
+                        const ri = (idx + 1) * 4;
+                        const up = (idx - cols) * 4;
+                        const dn = (idx + cols) * 4;
+
+                        r += (4 * r - (data[l] + data[ri] + data[up] + data[dn]) / 255) * sharpen;
+                        g += (4 * g - (data[l + 1] + data[ri + 1] + data[up + 1] + data[dn + 1]) / 255) * sharpen;
+                        b += (4 * b - (data[l + 2] + data[ri + 2] + data[up + 2] + data[dn + 2]) / 255) * sharpen;
+                    }
+
+                    const lum = lumMap[idx];
+                    let shade = 1.0;
+
+                    if (is3D) {
+                        const d = depthMap[idx];
+                        const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
+                        const relief = (d - 0.5) * depthAmplitude;
+                        const microZ = (((idx * 0.3819660113) % 1) - 0.5) * 0.4;
+                        masterImagePos[o3 + 2] = relief + dome + microZ;
 
                         if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
-                            const l = (idx - 1) * 4;
-                            const ri = (idx + 1) * 4;
-                            const up = (idx - cols) * 4;
-                            const dn = (idx + cols) * 4;
-
-                            const lapR = 4 * r - (data[l] + data[ri] + data[up] + data[dn]) / 255;
-                            const lapG = 4 * g - (data[l + 1] + data[ri + 1] + data[up + 1] + data[dn + 1]) / 255;
-                            const lapB = 4 * b - (data[l + 2] + data[ri + 2] + data[up + 2] + data[dn + 2]) / 255;
-
-                            r += lapR * sharpen;
-                            g += lapG * sharpen;
-                            b += lapB * sharpen;
+                            const dx = depthMap[idx + 1] - depthMap[idx - 1];
+                            const dy = depthMap[idx + cols] - depthMap[idx - cols];
+                            shade = Math.max(0.94, Math.min(1.08, 1.0 + (dx * 0.5 - dy * 0.6)));
                         }
+                        if (tier === 0 && lum > 0.06) {
+                            fgTier0Slots.push({ outIdx, pixelIdx: idx });
+                        }
+                    } else {
+                        masterImagePos[o3 + 2] = 0;
+                    }
 
-                        const lum = lumMap[idx];
-                        let shade = 1.0;
+                    const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
+                    const sat = 1.45;
+                    const sr = lum + (r - lum) * sat;
+                    const sg = lum + (g - lum) * sat;
+                    const sb = lum + (b - lum) * sat;
 
-                        if (is3D) {
-                            const d = depthMap[idx];
-                            const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
-                            const relief = (d - 0.5) * depthAmplitude;
-                            positionsImage[idx * 3 + 2] = relief + dome + (Math.random() - 0.5) * 0.4;
+                    masterImageCol[o3] = Math.max(0, Math.min(1, sr * shade * shadowFade));
+                    masterImageCol[o3 + 1] = Math.max(0, Math.min(1, sg * shade * shadowFade));
+                    masterImageCol[o3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
+                }
 
-                            if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
-                                const dx = depthMap[idx + 1] - depthMap[idx - 1];
-                                const dy = depthMap[idx + cols] - depthMap[idx - cols];
-                                shade = Math.max(0.94, Math.min(1.08, 1.0 + (dx * 0.5 - dy * 0.6)));
-                            }
-                            // Use luminance-only mask so fgIndices is 100% identical before & after AI depth (zero ghost shift)
-                            if (lum > 0.06) {
-                                fgIndices.push(idx);
-                            }
+                // Fill remaining slots in each 400k tier with continuous solid 3D volume (or offscreen in Original mode)
+                const extraPerTier = BASE_PARTICLES - tierFrontCap;
+                const maxVolumeDepth = useAI ? 2.8 : 1.8;
+
+                for (let tier = 0; tier < 3; tier++) {
+                    const tierBase = tier * BASE_PARTICLES;
+                    for (let k = 0; k < extraPerTier; k++) {
+                        const outIdx = tierBase + tierFrontCap + k;
+                        const o3 = outIdx * 3;
+                        const parentVolSlot = tierFrontCap + k;
+                        masterImageParent[outIdx] = parentVolSlot;
+
+                        if (is3D && fgTier0Slots.length > 0) {
+                            const entry = fgTier0Slots[Math.floor((k / extraPerTier) * fgTier0Slots.length)];
+                            const s3 = entry.outIdx * 3;
+                            const d = depthMap[entry.pixelIdx];
+                            const fgAmt = Math.max(0, (d - 0.20) / 0.80);
+
+                            const t = Math.pow((((k * 3 + tier) * 0.6180339887) % 1), 1.35);
+                            const thickness = Math.sin(fgAmt * Math.PI * 0.5) * maxVolumeDepth;
+                            const zVol = masterImagePos[s3 + 2] - t * thickness;
+
+                            const ox = tier === 0 ? 0 : (tier === 1 ? 0.35 : -0.35) * cellW;
+                            const oy = tier === 0 ? 0 : (tier === 1 ? -0.25 : 0.25) * cellH;
+                            masterImagePos[o3] = masterImagePos[s3] + ox;
+                            masterImagePos[o3 + 1] = masterImagePos[s3 + 1] + oy;
+                            masterImagePos[o3 + 2] = zVol;
+
+                            const volDim = 0.78 - 0.35 * t;
+                            masterImageCol[o3] = masterImageCol[s3] * volDim;
+                            masterImageCol[o3 + 1] = masterImageCol[s3 + 1] * volDim;
+                            masterImageCol[o3 + 2] = masterImageCol[s3 + 2] * volDim;
                         } else {
-                            positionsImage[idx * 3 + 2] = 0;
+                            masterImagePos[o3] = 0;
+                            masterImagePos[o3 + 1] = 0;
+                            masterImagePos[o3 + 2] = -5000;
+                            masterImageCol[o3] = 0;
+                            masterImageCol[o3 + 1] = 0;
+                            masterImageCol[o3 + 2] = 0;
                         }
-
-                        const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
-                        const sat = 1.45;
-                        const sr = lum + (r - lum) * sat;
-                        const sg = lum + (g - lum) * sat;
-                        const sb = lum + (b - lum) * sat;
-
-                        colorsImage[idx * 3] = Math.max(0, Math.min(1, sr * shade * shadowFade));
-                        colorsImage[idx * 3 + 1] = Math.max(0, Math.min(1, sg * shade * shadowFade));
-                        colorsImage[idx * 3 + 2] = Math.max(0, Math.min(1, sb * shade * shadowFade));
                     }
                 }
 
-                // Continuous solid volumetric thickness right behind the front surface (zero XY movement on AI refine)
-                if (is3D && fgIndices.length > 0) {
-                    const extraStart = totalPixels;
-                    const extraCount = config.particleCount - extraStart;
-                    const maxVolumeDepth = useAI ? 2.8 : 1.8;
-
-                    for (let k = 0; k < extraCount; k++) {
-                        const i = extraStart + k;
-                        const i3 = i * 3;
-                        const srcIdx = fgIndices[Math.floor((k / extraCount) * fgIndices.length)];
-                        const s3 = srcIdx * 3;
-                        const d = depthMap[srcIdx];
-                        const fgAmt = Math.max(0, (d - 0.20) / 0.80);
-
-                        const t = Math.pow(((k * 0.6180339887) % 1), 1.35);
-                        const thickness = Math.sin(fgAmt * Math.PI * 0.5) * maxVolumeDepth;
-                        const zVol = positionsImage[s3 + 2] - t * thickness;
-
-                        positionsImage[i3] = positionsImage[s3];
-                        positionsImage[i3 + 1] = positionsImage[s3 + 1];
-                        positionsImage[i3 + 2] = zVol;
-
-                        const volDim = 0.78 - 0.35 * t;
-                        colorsImage[i3] = colorsImage[s3] * volDim;
-                        colorsImage[i3 + 1] = colorsImage[s3 + 1] * volDim;
-                        colorsImage[i3 + 2] = colorsImage[s3 + 2] * volDim;
-                    }
-                }
+                positionsImage = masterImagePos.subarray(0, config.particleCount * 3);
+                colorsImage = masterImageCol.subarray(0, config.particleCount * 3);
             } catch (securityError) {
                 console.warn("CORS Security constraint active on local file:// origin. Using dynamic fallback colors.");
                 generateProceduralColors(cols, rows);
@@ -1347,7 +1399,7 @@
                     positions: positionsImage,
                     colors: colorsImage,
                     crisp: 1.0,
-                    spacing: imageGridSpacing,
+                    spacing: getImageSpacingForCount(config.particleCount),
                     coverage: 3.40,
                     alpha: 0.32
                 };
@@ -1439,53 +1491,35 @@
 
             calculateGalaxyPositions();
 
-            if (imageLoaded && lastLoadedImg) {
-                buildImageFromElement(lastLoadedImg, false);
+            if (imageLoaded && masterImagePos) {
+                // Instant zero-copy subarray slice from the 3-tier master pool (no canvas rebuild!)
+                positionsImage = masterImagePos.subarray(0, config.particleCount * 3);
+                colorsImage = masterImageCol.subarray(0, config.particleCount * 3);
             } else {
                 const dim = Math.floor(Math.sqrt(config.particleCount));
                 calculatePlanePositions(dim, dim, 1);
             }
 
             const targetState = getShapeRenderState(currentShape);
+            const parentTable = currentShape === 'galaxy' ? masterGalaxyParent : (currentShape === 'image' ? masterImageParent : null);
 
             if (newCount > prevCount) {
-                // EXPAND: existing stars stay steady; new stars smoothly separate & fade in from their parent
-                if (currentShape === 'galaxy' || currentShape === 'face') {
-                    targetPosArr.set(targetState.positions, 0);
-                    targetColArr.set(targetState.colors, 0);
-                    targetAlphaArr.fill(1.0, 0, newCount);
+                // EXPAND: existing 0..prevCount stars stay 100% still; new stars smoothly split & fade in from their exact adjacent parent!
+                targetPosArr.set(targetState.positions, 0);
+                targetColArr.set(targetState.colors, 0);
+                targetAlphaArr.fill(1.0, 0, newCount);
 
-                    for (let i = prevCount; i < newCount; i++) {
-                        const p = currentShape === 'galaxy' ? masterGalaxyParent[i] : (i % BASE_PARTICLES);
-                        const i3 = i * 3;
-                        const p3 = p * 3;
-                        posArr[i3] = posArr[p3];
-                        posArr[i3 + 1] = posArr[p3 + 1];
-                        posArr[i3 + 2] = posArr[p3 + 2];
-                        colArr[i3] = colArr[p3];
-                        colArr[i3 + 1] = colArr[p3 + 1];
-                        colArr[i3 + 2] = colArr[p3 + 2];
-                        startAlphaArr[i] = 0.0;
-                    }
-                } else {
-                    const snapPos = posArr.slice(0, prevCount * 3);
-                    const snapCol = colArr.slice(0, prevCount * 3);
-                    targetPosArr.set(targetState.positions, 0);
-                    targetColArr.set(targetState.colors, 0);
-                    for (let i = 0; i < newCount; i++) {
-                        const i3 = i * 3;
-                        // Start every new particle at the exact nearest old particle's (x, y), keeping Z steady (no Z-ghosting)
-                        const srcIdx = mapBySpatialXY(targetPosArr[i3], targetPosArr[i3 + 1], prevCols, prevRows, prevCount);
-                        const s3 = srcIdx * 3;
-                        posArr[i3] = snapPos[s3];
-                        posArr[i3 + 1] = snapPos[s3 + 1];
-                        posArr[i3 + 2] = targetPosArr[i3 + 2];
-                        colArr[i3] = snapCol[s3];
-                        colArr[i3 + 1] = snapCol[s3 + 1];
-                        colArr[i3 + 2] = snapCol[s3 + 2];
-                        startAlphaArr[i] = 1.0;
-                        targetAlphaArr[i] = 1.0;
-                    }
+                for (let i = prevCount; i < newCount; i++) {
+                    const p = parentTable ? parentTable[i] : (i % BASE_PARTICLES);
+                    const i3 = i * 3;
+                    const p3 = p * 3;
+                    posArr[i3] = posArr[p3];
+                    posArr[i3 + 1] = posArr[p3 + 1];
+                    posArr[i3 + 2] = posArr[p3 + 2];
+                    colArr[i3] = colArr[p3];
+                    colArr[i3 + 1] = colArr[p3 + 1];
+                    colArr[i3 + 2] = colArr[p3 + 2];
+                    startAlphaArr[i] = 0.0;
                 }
 
                 uploadRange(posAttr, newCount);
@@ -1497,57 +1531,34 @@
                 geometry.setDrawRange(0, newCount);
                 material.uniforms.uMorph.value = 0;
 
-                const isImageMode = currentShape === 'image';
-                const startAlphaScale = isImageMode ? targetState.alpha * (prevCount / newCount) : targetState.alpha;
-                if (isImageMode) material.uniforms.uAlphaScale.value = startAlphaScale;
-
-                const animData = { morph: 0, spacing: prevSpacing, alpha: startAlphaScale };
-                // Start tween on next frame so GPU upload never clips the start of the motion
+                const animData = { morph: 0, spacing: prevSpacing };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
+                        .to({ morph: 1, spacing: targetState.spacing }, 1000)
                         .easing(TWEEN.Easing.Cubic.Out)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
-                            if (isImageMode) material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .start();
                 });
             } else if (newCount < prevCount) {
-                // SHRINK: surviving stars stay steady; extra stars glide into their parent and fade out seamlessly
-                if (currentShape === 'galaxy' || currentShape === 'face') {
-                    targetPosArr.set(targetState.positions, 0);
-                    targetColArr.set(targetState.colors, 0);
-                    targetAlphaArr.fill(1.0, 0, newCount);
+                // SHRINK: surviving 0..newCount stars stay 100% still; extra stars smoothly glide into their adjacent parent & fade out to 0!
+                targetPosArr.set(targetState.positions, 0);
+                targetColArr.set(targetState.colors, 0);
+                targetAlphaArr.fill(1.0, 0, newCount);
 
-                    for (let i = newCount; i < prevCount; i++) {
-                        const p = currentShape === 'galaxy' ? masterGalaxyParent[i] : (i % BASE_PARTICLES);
-                        const i3 = i * 3;
-                        const p3 = p * 3;
-                        targetPosArr[i3] = targetState.positions[p3];
-                        targetPosArr[i3 + 1] = targetState.positions[p3 + 1];
-                        targetPosArr[i3 + 2] = targetState.positions[p3 + 2];
-                        targetColArr[i3] = targetState.colors[p3];
-                        targetColArr[i3 + 1] = targetState.colors[p3 + 1];
-                        targetColArr[i3 + 2] = targetState.colors[p3 + 2];
-                        targetAlphaArr[i] = 0.0;
-                    }
-                } else {
-                    for (let i = 0; i < prevCount; i++) {
-                        const i3 = i * 3;
-                        // Merge every old particle into the exact nearest new particle's (x, y), keeping Z steady (no Z-ghosting)
-                        const dstIdx = mapBySpatialXY(posArr[i3], posArr[i3 + 1], imageCols, imageRows, newCount);
-                        const d3 = dstIdx * 3;
-                        targetPosArr[i3] = targetState.positions[d3];
-                        targetPosArr[i3 + 1] = targetState.positions[d3 + 1];
-                        targetPosArr[i3 + 2] = posArr[i3 + 2];
-                        targetColArr[i3] = targetState.colors[d3];
-                        targetColArr[i3 + 1] = targetState.colors[d3 + 1];
-                        targetColArr[i3 + 2] = targetState.colors[d3 + 2];
-                        startAlphaArr[i] = 1.0;
-                        targetAlphaArr[i] = 1.0;
-                    }
+                for (let i = newCount; i < prevCount; i++) {
+                    const p = parentTable ? parentTable[i] : (i % BASE_PARTICLES);
+                    const i3 = i * 3;
+                    const p3 = p * 3;
+                    targetPosArr[i3] = targetState.positions[p3];
+                    targetPosArr[i3 + 1] = targetState.positions[p3 + 1];
+                    targetPosArr[i3 + 2] = targetState.positions[p3 + 2];
+                    targetColArr[i3] = targetState.colors[p3];
+                    targetColArr[i3 + 1] = targetState.colors[p3 + 1];
+                    targetColArr[i3 + 2] = targetState.colors[p3 + 2];
+                    targetAlphaArr[i] = 0.0;
                 }
 
                 uploadRange(posAttr, prevCount);
@@ -1558,19 +1569,17 @@
                 uploadRange(targetAlphaAttr, prevCount);
                 material.uniforms.uMorph.value = 0;
 
-                const isImageMode = currentShape === 'image';
-                const endAlphaScale = isImageMode ? targetState.alpha * (newCount / prevCount) : targetState.alpha;
-                const animData = { morph: 0, spacing: prevSpacing, alpha: material.uniforms.uAlphaScale.value };
+                const animData = { morph: 0, spacing: prevSpacing };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing, alpha: endAlphaScale }, 1000)
+                        .to({ morph: 1, spacing: targetState.spacing }, 1000)
                         .easing(TWEEN.Easing.Cubic.InOut)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
-                            if (isImageMode) material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .onComplete(() => {
+                            // Extra stars are already at alpha 0.0 -> clamping drawRange is 100% invisible!
                             geometry.setDrawRange(0, newCount);
                             posArr.set(targetState.positions, 0);
                             targetPosArr.set(targetState.positions, 0);
@@ -1585,7 +1594,6 @@
                             uploadRange(startAlphaAttr, newCount);
                             uploadRange(targetAlphaAttr, newCount);
                             material.uniforms.uMorph.value = 1.0;
-                            material.uniforms.uAlphaScale.value = targetState.alpha;
                         })
                         .start();
                 });
