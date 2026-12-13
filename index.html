@@ -939,13 +939,13 @@
                     try {
                         depthEstimator = await pipeline(
                             'depth-estimation',
-                            'onnx-community/depth-anything-v2-base',
+                            'onnx-community/depth-anything-v2-small',
                             { dtype: 'q8', device: navigator.gpu ? 'webgpu' : 'wasm', progress_callback: onProgress }
                         );
                     } catch (gpuErr) {
                         depthEstimator = await pipeline(
                             'depth-estimation',
-                            'onnx-community/depth-anything-v2-base',
+                            'onnx-community/depth-anything-v2-small',
                             { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
                         );
                     }
