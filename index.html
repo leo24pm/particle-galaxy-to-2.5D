@@ -1392,14 +1392,20 @@
 
         function mapParticleIndex(i, fromCount, toCount, fromCols, fromRows, toCols, toRows) {
             if (currentShape === 'image' && imageLoaded) {
-                if (i < fromCols * fromRows) {
+                const fromFront = fromCols * fromRows;
+                const toFront = toCols * toRows;
+                if (i < fromFront) {
                     const r = Math.floor(i / fromCols);
                     const c = i % fromCols;
                     const tr = Math.min(toRows - 1, Math.floor((r / fromRows) * toRows));
                     const tc = Math.min(toCols - 1, Math.floor((c / fromCols) * toCols));
                     return tr * toCols + tc;
                 }
-                return toCount - 1;
+                // Map volume particles proportionally within the volume range (never fly to a corner)
+                const fromExtra = Math.max(1, fromCount - fromFront);
+                const toExtra = Math.max(1, toCount - toFront);
+                const k = i - fromFront;
+                return Math.min(toCount - 1, toFront + Math.floor((k / fromExtra) * toExtra));
             }
             return Math.min(toCount - 1, Math.floor((i / fromCount) * toCount));
         }
@@ -1482,7 +1488,7 @@
                         colArr[i3] = snapCol[s3];
                         colArr[i3 + 1] = snapCol[s3 + 1];
                         colArr[i3 + 2] = snapCol[s3 + 2];
-                        startAlphaArr[i] = i < prevCount ? 1.0 : 0.0;
+                        startAlphaArr[i] = 1.0;
                         targetAlphaArr[i] = 1.0;
                     }
                     targetPosArr.set(targetState.positions, 0);
@@ -1498,15 +1504,20 @@
                 geometry.setDrawRange(0, newCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing };
+                const isImageMode = currentShape === 'image';
+                const startAlphaScale = isImageMode ? targetState.alpha * (prevCount / newCount) : targetState.alpha;
+                if (isImageMode) material.uniforms.uAlphaScale.value = startAlphaScale;
+
+                const animData = { morph: 0, spacing: prevSpacing, alpha: startAlphaScale };
                 // Start tween on next frame so GPU upload never clips the start of the motion
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing }, 1200)
+                        .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.Out)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
+                            if (isImageMode) material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .start();
                 });
@@ -1540,7 +1551,8 @@
                         targetColArr[i3] = targetState.colors[d3];
                         targetColArr[i3 + 1] = targetState.colors[d3 + 1];
                         targetColArr[i3 + 2] = targetState.colors[d3 + 2];
-                        targetAlphaArr[i] = i < newCount ? 1.0 : 0.0;
+                        startAlphaArr[i] = 1.0;
+                        targetAlphaArr[i] = 1.0;
                     }
                 }
 
@@ -1552,14 +1564,17 @@
                 uploadRange(targetAlphaAttr, prevCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing };
+                const isImageMode = currentShape === 'image';
+                const endAlphaScale = isImageMode ? targetState.alpha * (newCount / prevCount) : targetState.alpha;
+                const animData = { morph: 0, spacing: prevSpacing, alpha: material.uniforms.uAlphaScale.value };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing }, 1200)
+                        .to({ morph: 1, spacing: targetState.spacing, alpha: endAlphaScale }, 1000)
                         .easing(TWEEN.Easing.Cubic.InOut)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
+                            if (isImageMode) material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .onComplete(() => {
                             geometry.setDrawRange(0, newCount);
@@ -1576,6 +1591,7 @@
                             uploadRange(startAlphaAttr, newCount);
                             uploadRange(targetAlphaAttr, newCount);
                             material.uniforms.uMorph.value = 1.0;
+                            material.uniforms.uAlphaScale.value = targetState.alpha;
                         })
                         .start();
                 });
