@@ -3,7 +3,28 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Interactive 3D Galaxy</title>
+    <title>Particle Galaxy to 2.5D — Interactive 1.2M-Star WebGL & AI Depth Morph</title>
+    <meta name="description" content="Turn any photo into a 1.2-million-particle 3D/2.5D glowing star galaxy directly in your browser using Three.js, WebGL shaders, and client-side Depth Anything V2 AI.">
+    <meta name="keywords" content="particle galaxy, image to 3D, 2.5D depth, Three.js, WebGL, Depth Anything V2, Transformers.js, interactive particles, creative coding">
+    <link rel="canonical" href="https://leo24pm.github.io/particle-galaxy-to-2.5D/">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Particle Galaxy to 2.5D — 1.2M-Star Interactive WebGL & AI Depth">
+    <meta property="og:description" content="Upload any photo and watch up to 1.2 million glowing galaxy stars morph into an interactive 2.5D/3D sculpture — 100% client-side in your browser.">
+    <meta property="og:url" content="https://leo24pm.github.io/particle-galaxy-to-2.5D/">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Particle Galaxy to 2.5D — 1.2M-Star WebGL & AI Depth Morph">
+    <meta name="twitter:description" content="Turn any photo into a 1.2M-particle glowing galaxy with in-browser Depth Anything V2 AI.">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Particle Galaxy to 2.5D",
+      "url": "https://leo24pm.github.io/particle-galaxy-to-2.5D/",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": "Any",
+      "description": "Interactive 1.2-million-particle WebGL galaxy that morphs into any uploaded photo using client-side Depth Anything V2 AI."
+    }
+    </script>
     <style>
         body {
             margin: 0;
@@ -2010,7 +2031,7 @@
 
             if (!isDragging && !isSpinPaused) {
                 if (currentShape === 'galaxy') {
-                    points.rotation.y += 0.001;
+                    points.rotation.y += 0.00035;
                 }
                 // Preserve user's viewing angle with smooth inertia (never snap/reset)
                 points.rotation.y += rotationSpeed.x;

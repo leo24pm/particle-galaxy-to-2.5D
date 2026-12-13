@@ -1,15 +1,15 @@
 <div align="center">
 
-# ✨ Particle to Image
+# ✨ Particle Galaxy to 2.5D
 
-**Turn any photo into a 1.2-million-star interactive 3D galaxy — 100% in your browser.**
+**Turn any photo into a 1.2-million-star interactive 2.5D/3D galaxy — 100% in your browser.**
 
-[![Try It Live](https://img.shields.io/badge/Try_It_Live-Open_App-00c8ff?style=for-the-badge&logo=googlechrome&logoColor=white)](https://leo24pm.github.io/particle-to-image/)
+[![Try It Live](https://img.shields.io/badge/Try_It_Live-Open_App-00c8ff?style=for-the-badge&logo=googlechrome&logoColor=white)](https://leo24pm.github.io/particle-galaxy-to-2.5D/)
 [![Single File HTML](https://img.shields.io/badge/Architecture-Single_HTML_File-ff6b9d?style=for-the-badge)](#how-it-works)
 [![Client-Side AI](https://img.shields.io/badge/3D_Depth-Depth_Anything_V2-8a63ff?style=for-the-badge)](#how-it-works)
-[![Zero Backend](https://img.shields.io/badge/Privacy-100%25_Client--Side-2ecc71?style=for-the-badge)](#features)
+[![License: MIT](https://img.shields.io/badge/License-MIT-2ecc71?style=for-the-badge)](LICENSE)
 
-**[🚀 Launch Live Demo → https://leo24pm.github.io/particle-to-image/](https://leo24pm.github.io/particle-to-image/)**
+**[🚀 Launch Live Demo → https://leo24pm.github.io/particle-galaxy-to-2.5D/](https://leo24pm.github.io/particle-galaxy-to-2.5D/)**
 
 </div>
 
