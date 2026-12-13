@@ -1349,9 +1349,9 @@
                     const du = u - 0.5;
                     const dv = v - 0.5;
 
-                    // Deterministic sub-cell jitter (consistent on AI Z-refine so XY never shifts)
-                    const jx = (((idx * 0.6180339887) % 1) - 0.5) * 0.65 * cellW;
-                    const jy = (((idx * 0.7548776662) % 1) - 0.5) * 0.65 * cellH;
+                    // True PRNG full-cell jitter (deterministic via nextRand) breaks all 2D lattice & curved contour lines
+                    const jx = (nextRand() - 0.5) * 1.9 * cellW;
+                    const jy = (nextRand() - 0.5) * 1.9 * cellH;
                     masterImagePos[o3] = du * width + jx;
                     masterImagePos[o3 + 1] = -dv * height + jy;
 
@@ -1378,7 +1378,7 @@
                         const d = depthMap[idx];
                         const dome = (1.0 - 2.0 * (du * du + dv * dv)) * domeStrength;
                         const relief = (d - 0.5) * depthAmplitude;
-                        const microZ = (((idx * 0.3819660113) % 1) - 0.5) * 0.4;
+                        const microZ = (nextRand() - 0.5) * 0.65;
                         masterImagePos[o3 + 2] = relief + dome + microZ;
 
                         if (row > 0 && row < rows - 1 && col > 0 && col < cols - 1) {
