@@ -1737,20 +1737,8 @@
                     shuffledPixels[j] = tmp;
                 }
 
-                // O(1) coarse 128x128 spatial table of chunk-0 slots for seamless local split/merge at any density up to 18M
-                const COARSE_DIM = 128;
-                const coarseSlot = new Int32Array(COARSE_DIM * COARSE_DIM);
-                coarseSlot.fill(-1);
                 const invColsM1 = cols > 1 ? 1 / (cols - 1) : 0;
                 const invRowsM1 = rows > 1 ? 1 / (rows - 1) : 0;
-                for (let s = 0; s < chunkFrontCap; s++) {
-                    const pIdx = shuffledPixels[s];
-                    const pRow = Math.floor(pIdx / cols);
-                    const pCol = pIdx - pRow * cols;
-                    const gx = Math.min(COARSE_DIM - 1, Math.floor((pCol * invColsM1) * (COARSE_DIM - 1)));
-                    const gy = Math.min(COARSE_DIM - 1, Math.floor((pRow * invRowsM1) * (COARSE_DIM - 1)));
-                    coarseSlot[gy * COARSE_DIM + gx] = s;
-                }
 
                 for (let orderIdx = 0; orderIdx < usablePixels; orderIdx++) {
                     const idx = shuffledPixels[orderIdx];
@@ -1764,15 +1752,7 @@
 
                     const u = col * invColsM1;
                     const v = row * invRowsM1;
-
-                    if (chunk === 0) {
-                        masterImageParent[outIdx] = slotInChunk;
-                    } else {
-                        const gx = Math.min(COARSE_DIM - 1, Math.floor(u * (COARSE_DIM - 1)));
-                        const gy = Math.min(COARSE_DIM - 1, Math.floor(v * (COARSE_DIM - 1)));
-                        const pSlot = coarseSlot[gy * COARSE_DIM + gx];
-                        masterImageParent[outIdx] = pSlot >= 0 ? pSlot : slotInChunk;
-                    }
+                    masterImageParent[outIdx] = outIdx;
 
                     const du = u - 0.5;
                     const dv = v - 0.5;
@@ -2073,7 +2053,7 @@
             const parentTable = currentShape === 'galaxy' ? masterGalaxyParent : (currentShape === 'image' ? masterImageParent : null);
 
             if (newCount > prevCount) {
-                // EXPAND: existing 0..prevCount stars stay 100% still; new stars smoothly split & fade in from their exact adjacent parent!
+                // EXPAND: existing 0..prevCount stars stay 100% still; new stars smoothly separate locally without stacking onto shared parent points!
                 targetPosArr.set(targetState.positions, 0);
                 targetColArr.set(targetState.colors, 0);
                 targetAlphaArr.fill(255, 0, newCount);
@@ -2085,16 +2065,18 @@
                     colArr.set(targetState.colors.subarray(0, prevLen3), 0);
                 }
 
+                const spreadXY = currentShape === 'image' ? Math.max(prevSpacing, targetState.spacing) * 1.15 : 0.9;
+                const spreadZ = currentShape === 'image' ? spreadXY * 0.35 : 0.6;
                 for (let i = prevCount; i < newCount; i++) {
-                    const p = parentTable ? parentTable[i] : (i % BASE_PARTICLES);
                     const i3 = i * 3;
-                    const p3 = p * 3;
-                    posArr[i3] = posArr[p3];
-                    posArr[i3 + 1] = posArr[p3 + 1];
-                    posArr[i3 + 2] = posArr[p3 + 2];
-                    colArr[i3] = colArr[p3];
-                    colArr[i3 + 1] = colArr[p3 + 1];
-                    colArr[i3 + 2] = colArr[p3 + 2];
+                    const angle = (i * 2.399963229728653) % 6.283185307179586;
+                    const rad = (0.35 + ((i * 0.6180339887) % 1) * 0.65);
+                    posArr[i3] = targetPosArr[i3] + Math.cos(angle) * spreadXY * rad;
+                    posArr[i3 + 1] = targetPosArr[i3 + 1] + Math.sin(angle) * spreadXY * rad;
+                    posArr[i3 + 2] = targetPosArr[i3 + 2] + (((i * 0.3819660113) % 1) - 0.5) * 2 * spreadZ;
+                    colArr[i3] = targetColArr[i3];
+                    colArr[i3 + 1] = targetColArr[i3 + 1];
+                    colArr[i3 + 2] = targetColArr[i3 + 2];
                     startAlphaArr[i] = 0;
                 }
 
@@ -2123,21 +2105,23 @@
                         .start();
                 });
             } else if (newCount < prevCount) {
-                // SHRINK: surviving 0..newCount stars stay 100% still; extra stars smoothly glide into their adjacent parent & fade out to 0!
+                // SHRINK: surviving 0..newCount stars stay 100% still; extra stars smoothly glide locally & fade out without clumping!
                 targetPosArr.set(targetState.positions, 0);
                 targetColArr.set(targetState.colors, 0);
                 targetAlphaArr.fill(255, 0, newCount);
 
+                const spreadXY = currentShape === 'image' ? Math.max(prevSpacing, targetState.spacing) * 1.15 : 0.9;
+                const spreadZ = currentShape === 'image' ? spreadXY * 0.35 : 0.6;
                 for (let i = newCount; i < prevCount; i++) {
-                    const p = parentTable ? parentTable[i] : (i % BASE_PARTICLES);
                     const i3 = i * 3;
-                    const p3 = p * 3;
-                    targetPosArr[i3] = targetState.positions[p3];
-                    targetPosArr[i3 + 1] = targetState.positions[p3 + 1];
-                    targetPosArr[i3 + 2] = targetState.positions[p3 + 2];
-                    targetColArr[i3] = targetState.colors[p3];
-                    targetColArr[i3 + 1] = targetState.colors[p3 + 1];
-                    targetColArr[i3 + 2] = targetState.colors[p3 + 2];
+                    const angle = (i * 2.399963229728653) % 6.283185307179586;
+                    const rad = (0.35 + ((i * 0.6180339887) % 1) * 0.65);
+                    targetPosArr[i3] = posArr[i3] + Math.cos(angle) * spreadXY * rad;
+                    targetPosArr[i3 + 1] = posArr[i3 + 1] + Math.sin(angle) * spreadXY * rad;
+                    targetPosArr[i3 + 2] = posArr[i3 + 2] + (((i * 0.3819660113) % 1) - 0.5) * 2 * spreadZ;
+                    targetColArr[i3] = colArr[i3];
+                    targetColArr[i3 + 1] = colArr[i3 + 1];
+                    targetColArr[i3 + 2] = colArr[i3 + 2];
                     targetAlphaArr[i] = 0;
                 }
 
