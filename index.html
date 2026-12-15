@@ -2300,25 +2300,33 @@
             }
         };
 
+        let lastFrameTime = performance.now();
+
         function animate() {
             requestAnimationFrame(animate);
+            const now = performance.now();
+            const dt = Math.min(0.1, Math.max(0, (now - lastFrameTime) * 0.001));
+            lastFrameTime = now;
+            const dt60 = dt * 60;
+
             TWEEN.update();
 
             if (material && material.uniforms) {
-                material.uniforms.uTime.value = performance.now() * 0.001;
+                material.uniforms.uTime.value = now * 0.001;
             }
 
             if (!isDragging && !isSpinPaused) {
                 if (currentShape === 'galaxy') {
-                    points.rotation.y += 0.00014;
+                    points.rotation.y += 0.00014 * dt60;
                 }
                 // Preserve user's viewing angle with smooth inertia (never snap/reset)
-                points.rotation.y += rotationSpeed.x;
-                points.rotation.x += rotationSpeed.y;
+                points.rotation.y += rotationSpeed.x * dt60;
+                points.rotation.x += rotationSpeed.y * dt60;
             }
 
-            rotationSpeed.x *= 0.92;
-            rotationSpeed.y *= 0.92;
+            const damping = Math.pow(0.92, dt60);
+            rotationSpeed.x *= damping;
+            rotationSpeed.y *= damping;
 
             renderer.render(scene, camera);
         }
