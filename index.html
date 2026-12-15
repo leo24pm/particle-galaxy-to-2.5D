@@ -1716,9 +1716,6 @@
                 const numChunks = Math.max(1, Math.round(cap / CHUNK_SIZE));
                 const chunkFrontCap = Math.floor(totalPixels / numChunks);
                 const usablePixels = chunkFrontCap * numChunks;
-                const fgOutIdx = new Uint32Array(chunkFrontCap);
-                const fgPixIdx = new Uint32Array(chunkFrontCap);
-                let fgCount = 0;
 
                 // Deterministic LCG PRNG so AI Z-refine keeps the exact same chunk assignment & XY coordinates
                 let rngState = (cols * 73856093 ^ rows * 19349663) >>> 0;
@@ -1802,11 +1799,6 @@
                     let shade = 1.0;
                     // Consume microZ unconditionally so deterministic PRNG stays aligned between Original and 2.5D
                     const microZ = (nextRand() - 0.5) * 0.5;
-                    if (chunk === 0 && lum > 0.06) {
-                        fgOutIdx[fgCount] = outIdx;
-                        fgPixIdx[fgCount] = idx;
-                        fgCount++;
-                    }
 
                     if (is3D) {
                         const uj = Math.max(0, Math.min(1, u + jx / width));
@@ -1840,31 +1832,48 @@
                     masterImageCol[o3 + 2] = Math.round(Math.max(0, Math.min(1, sb * shade * shadowFade)) * 255);
                 }
 
-                // Fill remaining slots in each 200k chunk with continuous solid 3D volume (or hidden at z=0 in Original mode)
+                // Fill remaining slots in each 200k chunk with scattered 3D volume stars (unique per-chunk anchors — zero Z-lines!)
                 const extraPerChunk = CHUNK_SIZE - chunkFrontCap;
                 const maxVolumeDepth = useAI ? 3.8 : 1.8;
 
                 for (let chunk = 0; chunk < numChunks; chunk++) {
                     const chunkBase = chunk * CHUNK_SIZE;
-                    const ox = chunk === 0 ? 0 : ((chunk & 1) ? 0.35 : -0.35) * cellW;
-                    const oy = chunk === 0 ? 0 : ((chunk & 2) ? -0.25 : 0.25) * cellH;
+                    const orderBase = chunk * chunkFrontCap;
+                    let scanSlot = 0;
                     for (let k = 0; k < extraPerChunk; k++) {
                         const outIdx = chunkBase + chunkFrontCap + k;
                         const o3 = outIdx * 3;
-                        const parentVolSlot = chunkFrontCap + k;
-                        masterImageParent[outIdx] = parentVolSlot;
 
-                        if (fgCount > 0) {
-                            const fgIdx = Math.floor((k / extraPerChunk) * fgCount);
-                            const s3 = fgOutIdx[fgIdx] * 3;
+                        // Find a unique bright pixel from THIS chunk's own shuffled front pixels so stars never stack into lines
+                        let chosenSlot = -1;
+                        let chosenPix = -1;
+                        while (scanSlot < chunkFrontCap) {
+                            const candPix = shuffledPixels[orderBase + scanSlot];
+                            if (lumMap[candPix] > 0.06) {
+                                chosenSlot = scanSlot;
+                                chosenPix = candPix;
+                                scanSlot++;
+                                break;
+                            }
+                            scanSlot++;
+                        }
+
+                        if (chosenSlot >= 0) {
+                            const srcOutIdx = chunkBase + chosenSlot;
+                            const s3 = srcOutIdx * 3;
+                            masterImageParent[outIdx] = masterImageParent[srcOutIdx];
+
+                            const ox = (nextRand() - 0.5) * 1.6 * cellW;
+                            const oy = (nextRand() - 0.5) * 1.6 * cellH;
+                            const randT = nextRand();
                             masterImagePos[o3] = masterImagePos[s3] + ox;
                             masterImagePos[o3 + 1] = masterImagePos[s3 + 1] + oy;
 
                             if (is3D) {
-                                const d = depthMap[fgPixIdx[fgIdx]];
+                                const d = depthMap[chosenPix];
                                 const fgAmt = Math.max(0, (d - 0.20) / 0.80);
 
-                                const t = Math.pow((((k * 3 + chunk) * 0.6180339887) % 1), 1.35);
+                                const t = Math.pow(randT, 1.35);
                                 const thickness = Math.sin(fgAmt * Math.PI * 0.5) * maxVolumeDepth;
                                 const zVol = masterImagePos[s3 + 2] - t * thickness;
 
@@ -1882,6 +1891,7 @@
                                 masterImageCol[o3 + 2] = 0;
                             }
                         } else {
+                            masterImageParent[outIdx] = chunkFrontCap + k;
                             masterImagePos[o3] = 0;
                             masterImagePos[o3 + 1] = 0;
                             masterImagePos[o3 + 2] = -5000;
@@ -2000,6 +2010,8 @@
             const prevSpacing = material.uniforms.uGridSpacing.value;
             const prevAlpha = material.uniforms.uAlphaScale.value;
 
+            let imagePoolRebuilt = false;
+
             try {
                 if (newCount > allocatedCapacity) {
                     ensureGeometryCapacity(newCount, prevCount);
@@ -2010,6 +2022,7 @@
                 if (imageLoaded && lastLoadedImg) {
                     if (!masterImagePos || masterImageCapacity < newCount) {
                         buildImageFromElement(lastLoadedImg, false, false);
+                        imagePoolRebuilt = true;
                     } else {
                         // Instant zero-copy subarray slice from the master pool (no canvas rebuild!)
                         positionsImage = masterImagePos.subarray(0, config.particleCount * 3);
@@ -2055,6 +2068,13 @@
                 targetPosArr.set(targetState.positions, 0);
                 targetColArr.set(targetState.colors, 0);
                 targetAlphaArr.fill(255, 0, newCount);
+
+                if (imagePoolRebuilt && currentShape === 'image') {
+                    // Align 0..prevCount to the newly upgraded pool in-place so existing stars never scramble across the screen
+                    const prevLen3 = prevCount * 3;
+                    posArr.set(targetState.positions.subarray(0, prevLen3), 0);
+                    colArr.set(targetState.colors.subarray(0, prevLen3), 0);
+                }
 
                 for (let i = prevCount; i < newCount; i++) {
                     const p = parentTable ? parentTable[i] : (i % BASE_PARTICLES);
