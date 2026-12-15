@@ -150,6 +150,19 @@
             left: 30px;
             z-index: 20;
         }
+        #btn-remove-bg {
+            padding: 8px 14px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            vertical-align: middle;
+        }
+        #btn-remove-bg svg {
+            width: 24px;
+            height: 15px;
+            display: block;
+        }
         @media (max-width: 600px) {
             .button-container {
                 right: 16px;
@@ -352,6 +365,12 @@
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" style="display:none">2.5D</button>
             <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
+            <button onclick="toggleRemoveBG()" id="btn-remove-bg" style="display:none" title="Remove Background" aria-label="Remove Background">
+                <svg viewBox="0 0 28 18">
+                    <text x="14" y="13" text-anchor="middle" font-size="11.5" font-weight="600" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif">BG</text>
+                    <line x1="4" y1="16" x2="24" y2="2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></line>
+                </svg>
+            </button>
         </div>
     </div>
 
@@ -445,6 +464,14 @@
         let pendingAutoTransitionTo3D = false;
         let originalMorphDone = false;
         let autoTransitionTimer = null;
+
+        // Local AI Background Removal state (BEN2-ONNX on desktop, RMBG-1.4 on mobile)
+        let bgWorker = null;
+        let mainThreadBGSegmenter = null;
+        let bgRemoveLoading = false;
+        let bgRemoved = false;
+        let lastBGMask = null; // { data: Uint8Array (0..255), width, height }
+        let activeBGInferTimer = null;
 
         // Initialize the scene
         function init() {
@@ -1240,6 +1267,13 @@
             }
             lastLoadedImg = img;
             lastAIDepthMap = null;
+            lastBGMask = null;
+            bgRemoved = false;
+            bgRemoveLoading = false;
+            if (activeBGInferTimer) {
+                clearInterval(activeBGInferTimer);
+                activeBGInferTimer = null;
+            }
             imageMode = 'original';
             pendingAutoTransitionTo3D = true;
             originalMorphDone = false;
@@ -1316,9 +1350,28 @@
             return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
         }
 
+        function sampleBilinearMask(map, u, v) {
+            const { data, width, height } = map;
+            const fx = Math.max(0, Math.min(width - 1, u * (width - 1)));
+            const fy = Math.max(0, Math.min(height - 1, v * (height - 1)));
+            const x0 = Math.floor(fx), y0 = Math.floor(fy);
+            const x1 = Math.min(width - 1, x0 + 1), y1 = Math.min(height - 1, y0 + 1);
+            const tx = fx - x0, ty = fy - y0;
+
+            const v00 = data[y0 * width + x0];
+            const v10 = data[y0 * width + x1];
+            const v01 = data[y1 * width + x0];
+            const v11 = data[y1 * width + x1];
+
+            return (((v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty)) / 255;
+        }
+
+        const CROSSED_BG_SVG = '<svg viewBox="0 0 28 18"><text x="14" y="13" text-anchor="middle" font-size="11.5" font-weight="600" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif">BG</text><line x1="4" y1="16" x2="24" y2="2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></line></svg>';
+
         function updateImageModeButtons() {
             const btn3d = document.getElementById('btn-mode-3d');
             const btnOrig = document.getElementById('btn-mode-original');
+            const btnBg = document.getElementById('btn-remove-bg');
             if (btn3d) {
                 btn3d.style.display = imageLoaded ? 'inline-block' : 'none';
                 btn3d.classList.toggle('active', currentShape === 'image' && imageMode === '3d');
@@ -1328,7 +1381,257 @@
                 btnOrig.style.display = imageLoaded ? 'inline-block' : 'none';
                 btnOrig.classList.toggle('active', currentShape === 'image' && imageMode === 'original');
             }
+            if (btnBg) {
+                btnBg.style.display = imageLoaded ? 'inline-flex' : 'none';
+                btnBg.classList.toggle('active', currentShape === 'image' && bgRemoved);
+                if (!bgRemoveLoading) {
+                    btnBg.disabled = false;
+                    btnBg.innerHTML = CROSSED_BG_SVG;
+                }
+            }
         }
+
+        function extractAlphaMaskFromBGOutput(output) {
+            const item = Array.isArray(output) ? output[0] : output;
+            const rawImg = (item && item.mask) ? item.mask : item;
+            if (!rawImg || !rawImg.data || !rawImg.width || !rawImg.height) {
+                throw new Error('Background removal returned empty mask');
+            }
+            const w = rawImg.width;
+            const h = rawImg.height;
+            const src = rawImg.data;
+            const channels = rawImg.channels || Math.max(1, Math.round(src.length / (w * h)));
+            const mask = new Uint8Array(w * h);
+            if (channels === 4) {
+                for (let i = 0; i < w * h; i++) mask[i] = src[i * 4 + 3];
+            } else if (channels === 1) {
+                mask.set(src.subarray(0, w * h));
+            } else {
+                for (let i = 0; i < w * h; i++) mask[i] = src[i * channels];
+            }
+            return { data: mask, width: w, height: h };
+        }
+
+        function getBGWorker() {
+            if (bgWorker) return bgWorker;
+            const workerCode = `
+                import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
+                env.allowLocalModels = false;
+                let segmenter = null;
+
+                self.onmessage = async (e) => {
+                    const { token, dataUrl, isMobile } = e.data;
+                    try {
+                        if (!segmenter) {
+                            const onProgress = (info) => {
+                                if (info && typeof info.progress === 'number') {
+                                    self.postMessage({ type: 'download', token, progress: info.progress });
+                                }
+                            };
+                            const hasGPU = !!(self.navigator && self.navigator.gpu);
+                            if (!isMobile) {
+                                try {
+                                    segmenter = await pipeline(
+                                        'background-removal',
+                                        'onnx-community/BEN2-ONNX',
+                                        { dtype: 'fp16', device: hasGPU ? 'webgpu' : 'wasm', progress_callback: onProgress }
+                                    );
+                                } catch (benErr) {
+                                    segmenter = await pipeline(
+                                        'image-segmentation',
+                                        'briaai/RMBG-1.4',
+                                        { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                                    );
+                                }
+                            } else {
+                                segmenter = await pipeline(
+                                    'image-segmentation',
+                                    'briaai/RMBG-1.4',
+                                    { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                                );
+                            }
+                        }
+
+                        self.postMessage({ type: 'infer_start', token });
+                        const output = await segmenter(dataUrl);
+                        const item = Array.isArray(output) ? output[0] : output;
+                        const rawImg = (item && item.mask) ? item.mask : item;
+                        const w = rawImg.width;
+                        const h = rawImg.height;
+                        const src = rawImg.data;
+                        const channels = rawImg.channels || Math.max(1, Math.round(src.length / (w * h)));
+                        const mask = new Uint8Array(w * h);
+                        if (channels === 4) {
+                            for (let i = 0; i < w * h; i++) mask[i] = src[i * 4 + 3];
+                        } else if (channels === 1) {
+                            mask.set(src.subarray(0, w * h));
+                        } else {
+                            for (let i = 0; i < w * h; i++) mask[i] = src[i * channels];
+                        }
+
+                        self.postMessage({ type: 'done', token, data: mask, width: w, height: h }, [mask.buffer]);
+                    } catch (err) {
+                        self.postMessage({ type: 'error', token, message: String(err) });
+                    }
+                };
+            `;
+            const blob = new Blob([workerCode], { type: 'application/javascript' });
+            bgWorker = new Worker(URL.createObjectURL(blob), { type: 'module' });
+            return bgWorker;
+        }
+
+        async function runBGRemovalOnMainThread(token, dataUrl, isMobile, btnBg, finish) {
+            try {
+                if (!mainThreadBGSegmenter) {
+                    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
+                    env.allowLocalModels = false;
+                    if (window.location.protocol === 'file:') {
+                        env.useBrowserCache = false;
+                    }
+                    const onProgress = (info) => {
+                        if (btnBg && info && typeof info.progress === 'number') {
+                            const remaining = Math.max(1, 100 - Math.round(info.progress));
+                            btnBg.textContent = 'BG ' + remaining;
+                        }
+                    };
+                    if (!isMobile) {
+                        try {
+                            mainThreadBGSegmenter = await pipeline(
+                                'background-removal',
+                                'onnx-community/BEN2-ONNX',
+                                { dtype: 'fp16', device: navigator.gpu ? 'webgpu' : 'wasm', progress_callback: onProgress }
+                            );
+                        } catch (_) {
+                            mainThreadBGSegmenter = await pipeline(
+                                'image-segmentation',
+                                'briaai/RMBG-1.4',
+                                { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                            );
+                        }
+                    } else {
+                        mainThreadBGSegmenter = await pipeline(
+                            'image-segmentation',
+                            'briaai/RMBG-1.4',
+                            { dtype: 'q8', device: 'wasm', progress_callback: onProgress }
+                        );
+                    }
+                }
+                if (token !== activeUploadToken) { finish(); return; }
+                if (btnBg) btnBg.textContent = 'BG ...';
+
+                const output = await mainThreadBGSegmenter(dataUrl);
+                if (token !== activeUploadToken) { finish(); return; }
+
+                lastBGMask = extractAlphaMaskFromBGOutput(output);
+                bgRemoved = true;
+                finish();
+                if (lastLoadedImg) {
+                    buildImageFromElement(lastLoadedImg, false, true);
+                    morphTo('image', 1000);
+                }
+            } catch (err) {
+                console.error('Background removal failed:', err);
+                bgRemoved = false;
+                finish();
+                showToast('⚠️ AI background removal failed on this device.');
+            }
+        }
+
+        function runBGRemovalForCurrentImage(token) {
+            if (!lastLoadedImg) return;
+            const btnBg = document.getElementById('btn-remove-bg');
+            if (activeBGInferTimer) {
+                clearInterval(activeBGInferTimer);
+                activeBGInferTimer = null;
+            }
+            bgRemoveLoading = true;
+            if (btnBg) {
+                btnBg.disabled = true;
+                btnBg.textContent = 'BG 100';
+            }
+
+            const finish = () => {
+                if (token !== activeUploadToken) return;
+                if (activeBGInferTimer) {
+                    clearInterval(activeBGInferTimer);
+                    activeBGInferTimer = null;
+                }
+                bgRemoveLoading = false;
+                if (btnBg) btnBg.disabled = false;
+                updateImageModeButtons();
+            };
+
+            const isMobileDevice = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+            const maxDim = isMobileDevice ? 768 : 1024;
+            const scale = Math.min(1, maxDim / Math.max(lastLoadedImg.width, lastLoadedImg.height));
+            const tmpCanvas = document.createElement('canvas');
+            tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
+            tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
+            tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
+            const dataUrl = tmpCanvas.toDataURL('image/jpeg', 0.94);
+
+            if (window.location.protocol === 'file:') {
+                runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                return;
+            }
+
+            try {
+                const worker = getBGWorker();
+                worker.onmessage = (e) => {
+                    const msg = e.data;
+                    if (msg.token !== activeUploadToken) return;
+
+                    if (msg.type === 'download') {
+                        if (btnBg) {
+                            const remaining = Math.max(1, 100 - Math.round(msg.progress));
+                            btnBg.textContent = 'BG ' + remaining;
+                        }
+                    } else if (msg.type === 'infer_start') {
+                        const startMs = performance.now();
+                        if (btnBg) btnBg.textContent = 'BG 99';
+                        if (activeBGInferTimer) clearInterval(activeBGInferTimer);
+                        activeBGInferTimer = setInterval(() => {
+                            if (!btnBg) return;
+                            const elapsedSec = (performance.now() - startMs) / 1000;
+                            const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 4.0)));
+                            btnBg.textContent = 'BG ' + remaining;
+                        }, 100);
+                    } else if (msg.type === 'done') {
+                        lastBGMask = { data: msg.data, width: msg.width, height: msg.height };
+                        bgRemoved = true;
+                        finish();
+                        if (lastLoadedImg) {
+                            buildImageFromElement(lastLoadedImg, false, true);
+                            morphTo('image', 1000);
+                        }
+                    } else if (msg.type === 'error') {
+                        console.error('BG worker error, trying main thread:', msg.message);
+                        runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                    }
+                };
+                worker.onerror = (err) => {
+                    console.error('BG worker crashed, trying main thread:', err);
+                    bgWorker = null;
+                    runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                };
+                worker.postMessage({ token, dataUrl, isMobile: isMobileDevice });
+            } catch (err) {
+                console.error('Failed to start BG worker, trying main thread:', err);
+                runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+            }
+        }
+
+        window.toggleRemoveBG = function() {
+            if (!lastLoadedImg || bgRemoveLoading) return;
+            if (!lastBGMask) {
+                runBGRemovalForCurrentImage(activeUploadToken);
+                return;
+            }
+            bgRemoved = !bgRemoved;
+            updateImageModeButtons();
+            buildImageFromElement(lastLoadedImg, false, true);
+            morphTo('image', 1000);
+        };
 
         function getDepthWorker() {
             if (depthWorker) return depthWorker;
@@ -1903,14 +2206,23 @@
                     }
 
                     const shadowFade = lum < 0.08 ? Math.pow(lum / 0.08, 1.5) : 1.0;
-                    const sat = 1.45;
-                    const sr = lum + (r - lum) * sat;
-                    const sg = lum + (g - lum) * sat;
-                    const sb = lum + (b - lum) * sat;
+                    const maskAlpha = (bgRemoved && lastBGMask) ? sampleBilinearMask(lastBGMask, u, v) : 1.0;
+                    if (maskAlpha < 0.08) {
+                        masterImagePos[o3 + 2] = -5000;
+                        masterImageCol[o3] = 0;
+                        masterImageCol[o3 + 1] = 0;
+                        masterImageCol[o3 + 2] = 0;
+                    } else {
+                        const sat = 1.45;
+                        const sr = lum + (r - lum) * sat;
+                        const sg = lum + (g - lum) * sat;
+                        const sb = lum + (b - lum) * sat;
+                        const fade = shade * shadowFade * maskAlpha;
 
-                    masterImageCol[o3] = Math.round(Math.max(0, Math.min(1, sr * shade * shadowFade)) * 255);
-                    masterImageCol[o3 + 1] = Math.round(Math.max(0, Math.min(1, sg * shade * shadowFade)) * 255);
-                    masterImageCol[o3 + 2] = Math.round(Math.max(0, Math.min(1, sb * shade * shadowFade)) * 255);
+                        masterImageCol[o3] = Math.round(Math.max(0, Math.min(1, sr * fade)) * 255);
+                        masterImageCol[o3 + 1] = Math.round(Math.max(0, Math.min(1, sg * fade)) * 255);
+                        masterImageCol[o3 + 2] = Math.round(Math.max(0, Math.min(1, sb * fade)) * 255);
+                    }
                 }
 
                 // Fill remaining slots in each 200k chunk with scattered 3D volume stars (unique per-chunk anchors — zero Z-lines!)
@@ -1931,10 +2243,20 @@
                         while (scanSlot < chunkFrontCap) {
                             const candPix = shuffledPixels[orderBase + scanSlot];
                             if (lumMap[candPix] > 0.06) {
-                                chosenSlot = scanSlot;
-                                chosenPix = candPix;
-                                scanSlot++;
-                                break;
+                                let ok = true;
+                                if (bgRemoved && lastBGMask) {
+                                    const cRow = Math.floor(candPix / cols);
+                                    const cCol = candPix - cRow * cols;
+                                    if (sampleBilinearMask(lastBGMask, cCol * invColsM1, cRow * invRowsM1) < 0.35) {
+                                        ok = false;
+                                    }
+                                }
+                                if (ok) {
+                                    chosenSlot = scanSlot;
+                                    chosenPix = candPix;
+                                    scanSlot++;
+                                    break;
+                                }
                             }
                             scanSlot++;
                         }
