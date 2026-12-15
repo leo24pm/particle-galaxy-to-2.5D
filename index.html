@@ -241,7 +241,7 @@
 
     <div id="ui-layer">
         <h1>Particle System</h1>
-        <p>Galaxy & Image Morph</p>
+        <p>Image Morph</p>
     </div>
 
     <!-- Security / status fallback banner -->
@@ -253,7 +253,7 @@
     <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
+        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image</div>
         <input type="file" id="image-upload" accept="image/*,.jif,.jfif,.svg,.heic,.heif,.raw" style="display:none">
         <div class="btn-group">
             <div class="count-group">
@@ -272,11 +272,7 @@
     </div>
 
     <div class="spin-control">
-        <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause Spin</button>
-    </div>
-
-    <div class="controls-hint">
-        Left Drag to Rotate • Middle Drag to Pan • Scroll to Zoom
+        <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause</button>
     </div>
 
     <div id="canvas-container"></div>
@@ -2307,7 +2303,7 @@
             }
             const btn = document.getElementById('btn-spin-toggle');
             if (btn) {
-                btn.textContent = isSpinPaused ? '▶ Play Spin' : '❚❚ Pause Spin';
+                btn.textContent = isSpinPaused ? '▶ Pausing. . .' : '❚❚ Pause';
             }
         };
 
