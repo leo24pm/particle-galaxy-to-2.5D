@@ -2278,15 +2278,15 @@
 
             if (!isDragging && !isSpinPaused) {
                 if (currentShape === 'galaxy') {
-                    points.rotation.y += 0.00035;
+                    points.rotation.y += 0.00014;
                 }
                 // Preserve user's viewing angle with smooth inertia (never snap/reset)
                 points.rotation.y += rotationSpeed.x;
                 points.rotation.x += rotationSpeed.y;
             }
 
-            rotationSpeed.x *= 0.94;
-            rotationSpeed.y *= 0.94;
+            rotationSpeed.x *= 0.92;
+            rotationSpeed.y *= 0.92;
 
             renderer.render(scene, camera);
         }
@@ -2331,7 +2331,7 @@
             } else if (isDragging) {
                 points.rotation.y += deltaMove.x * 0.005;
                 points.rotation.x += deltaMove.y * 0.005;
-                rotationSpeed = { x: deltaMove.x * 0.002, y: deltaMove.y * 0.002 };
+                rotationSpeed = { x: deltaMove.x * 0.001, y: deltaMove.y * 0.001 };
             }
             previousMousePosition = { x: event.clientX, y: event.clientY };
         }
@@ -2370,7 +2370,7 @@
             const deltaMove = { x: event.touches[0].clientX - previousMousePosition.x, y: event.touches[0].clientY - previousMousePosition.y };
             points.rotation.y += deltaMove.x * 0.005;
             points.rotation.x += deltaMove.y * 0.005;
-            rotationSpeed = { x: deltaMove.x * 0.0025, y: deltaMove.y * 0.0025 };
+            rotationSpeed = { x: deltaMove.x * 0.0012, y: deltaMove.y * 0.0012 };
             previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
         }
         function onTouchEnd(event) {
