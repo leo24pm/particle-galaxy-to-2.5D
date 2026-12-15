@@ -2303,7 +2303,7 @@
             }
             const btn = document.getElementById('btn-spin-toggle');
             if (btn) {
-                btn.textContent = isSpinPaused ? '▶ Pausing. . .' : '❚❚ Pause';
+                btn.classList.toggle('active', isSpinPaused);
             }
         };
 
