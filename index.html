@@ -261,8 +261,8 @@
                 <button class="count-btn" data-count="800000" onclick="setParticleCount(800000)">800K</button>
                 <button class="count-btn" data-count="1200000" onclick="setParticleCount(1200000)">1.2M</button>
                 <button class="count-btn" data-count="4000000" onclick="setParticleCount(4000000)">4M</button>
-                <button class="count-btn" data-count="11000000" onclick="setParticleCount(11000000)">11M</button>
-                <button class="count-btn" data-count="18000000" onclick="setParticleCount(18000000)">18M</button>
+                <button class="count-btn" data-count="11000000" onclick="setParticleCount(11000000)">11M!</button>
+                <button class="count-btn" data-count="18000000" onclick="setParticleCount(18000000)">18M!</button>
             </div>
             <button id="btn-upload" onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
@@ -282,10 +282,11 @@
     <div id="canvas-container"></div>
 
     <script>
-        // Main Configuration (default pool is 400k; higher tiers lazy-allocate on demand)
+        // Main Configuration (preloads 4M pool on desktop / 1.2M on mobile for stutter-free transitions; 11M! & 18M! lazy-allocate on demand)
         const BASE_PARTICLES = 400000;
         const CHUNK_SIZE = 200000;
-        let allocatedCapacity = BASE_PARTICLES;
+        const isMobileInit = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+        let allocatedCapacity = isMobileInit ? 1200000 : 4000000;
         let masterImageCapacity = 0;
         const config = {
             particleCount: BASE_PARTICLES,
