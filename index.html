@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Particle Galaxy to 2.5D — Interactive 1.2M-Star WebGL & AI Depth Morph</title>
     <meta name="description" content="Turn any photo into a 1.2-million-particle 3D/2.5D glowing star galaxy directly in your browser using Three.js, WebGL shaders, and client-side Depth Anything V2 AI.">
     <meta name="keywords" content="particle galaxy, image to 3D, 2.5D depth, Three.js, WebGL, Depth Anything V2, Transformers.js, interactive particles, creative coding">
@@ -26,25 +26,33 @@
     }
     </script>
     <style>
+        :root {
+            --sat: env(safe-area-inset-top, 0px);
+            --sab: env(safe-area-inset-bottom, 0px);
+            --sal: env(safe-area-inset-left, 0px);
+            --sar: env(safe-area-inset-right, 0px);
+        }
         body {
             margin: 0;
             overflow: hidden;
             background-color: #000;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             user-select: none;
+            -webkit-tap-highlight-color: transparent;
         }
         #canvas-container {
             width: 100vw;
             height: 100vh;
-            position: absolute;
+            height: 100dvh;
+            position: fixed;
             top: 0;
             left: 0;
             z-index: 1;
         }
         #ui-layer {
-            position: absolute;
-            top: 20px;
-            left: 20px;
+            position: fixed;
+            top: calc(20px + var(--sat));
+            left: calc(20px + var(--sal));
             z-index: 10;
             color: white;
             pointer-events: none; /* Let clicks pass through */
@@ -101,9 +109,9 @@
         }
 
         .button-container {
-            position: absolute;
-            bottom: 30px;
-            right: 30px;
+            position: fixed;
+            bottom: calc(30px + var(--sab));
+            right: calc(30px + var(--sar));
             z-index: 20;
             display: flex;
             gap: 10px;
@@ -139,9 +147,9 @@
             letter-spacing: 0.5px;
         }
         .spin-control {
-            position: absolute;
-            bottom: 30px;
-            left: 30px;
+            position: fixed;
+            bottom: calc(30px + var(--sab));
+            left: calc(30px + var(--sal));
             z-index: 20;
         }
         #btn-remove-bg {
@@ -156,27 +164,6 @@
             width: 24px;
             height: 15px;
             display: block;
-        }
-        @media (max-width: 600px) {
-            .button-container {
-                right: 16px;
-                bottom: 64px;
-            }
-            .spin-control {
-                left: 16px;
-                bottom: 16px;
-            }
-            .controls-hint {
-                display: none;
-            }
-            button {
-                padding: 9px 14px;
-                font-size: 0.75rem;
-            }
-            .count-btn {
-                padding: 5px 10px;
-                font-size: 0.7rem;
-            }
         }
         button {
             position: relative;
@@ -256,7 +243,7 @@
         #btn-fullscreen,
         #btn-hide-ui {
             position: fixed;
-            bottom: 6px;
+            bottom: calc(6px + var(--sab));
             z-index: 25;
             width: 20px;
             height: 20px;
@@ -273,10 +260,10 @@
             opacity: 1;
         }
         #btn-fullscreen {
-            right: 6px;
+            right: calc(6px + var(--sar));
         }
         #btn-hide-ui {
-            right: 30px;
+            right: calc(30px + var(--sar));
         }
         #btn-fullscreen svg {
             width: 11px;
@@ -393,6 +380,236 @@
             pointer-events: none;
             z-index: 50;
             background: rgba(0,0,0,0.5);
+        }
+
+        /* Foldables unfolded / tablets / medium viewports (601px - 1024px) */
+        @media (max-width: 1024px) and (min-width: 601px) {
+            .button-container {
+                right: calc(20px + var(--sar));
+                bottom: calc(32px + var(--sab));
+                max-width: calc(100vw - 155px - var(--sal) - var(--sar));
+            }
+            .spin-control {
+                left: calc(20px + var(--sal));
+                bottom: calc(32px + var(--sab));
+            }
+            .btn-group {
+                gap: 7px;
+            }
+            .count-group {
+                gap: 5px;
+            }
+            button {
+                padding: 8px 14px;
+                font-size: 0.74rem;
+                letter-spacing: 0.6px;
+            }
+            .count-btn {
+                padding: 5px 10px;
+                font-size: 0.68rem;
+            }
+            #btn-remove-bg {
+                padding: 6px 12px;
+            }
+        }
+
+        /* Standard phones: iPhone, S24 Ultra, Pixel, Fold cover (<= 600px) */
+        @media (max-width: 600px) {
+            #ui-layer {
+                top: calc(14px + var(--sat));
+                left: calc(14px + var(--sal));
+            }
+            h1 {
+                font-size: 1.15rem;
+                letter-spacing: 1.5px;
+            }
+            p {
+                font-size: 0.76rem;
+                margin-top: 3px;
+            }
+            .button-container {
+                left: calc(12px + var(--sal));
+                right: calc(12px + var(--sar));
+                bottom: calc(56px + var(--sab));
+                max-width: none;
+                align-items: center;
+                gap: 6px;
+            }
+            .btn-group {
+                width: 100%;
+                justify-content: center;
+                gap: 6px;
+            }
+            .count-group {
+                width: 100%;
+                justify-content: center;
+                gap: 5px;
+                margin-bottom: 2px;
+            }
+            .spin-control {
+                left: calc(12px + var(--sal));
+                bottom: calc(12px + var(--sab));
+            }
+            button {
+                padding: 7px 13px;
+                font-size: 0.72rem;
+                letter-spacing: 0.6px;
+            }
+            .count-btn {
+                padding: 5px 9px;
+                font-size: 0.66rem;
+                letter-spacing: 0.3px;
+            }
+            #btn-remove-bg {
+                padding: 6px 10px;
+            }
+            #btn-remove-bg svg {
+                width: 20px;
+                height: 13px;
+            }
+            #upload-hint {
+                display: none;
+            }
+            #btn-fullscreen,
+            #btn-hide-ui {
+                bottom: calc(14px + var(--sab));
+                width: 26px;
+                height: 26px;
+                border-radius: 7px;
+            }
+            #btn-fullscreen {
+                right: calc(12px + var(--sar));
+            }
+            #btn-hide-ui {
+                right: calc(44px + var(--sar));
+            }
+            #btn-fullscreen svg {
+                width: 13px;
+                height: 13px;
+            }
+            #btn-hide-ui svg {
+                width: 16px;
+                height: 16px;
+            }
+            #warning-toast {
+                top: calc(12px + var(--sat));
+                font-size: 0.75rem;
+                padding: 9px 14px;
+            }
+        }
+
+        /* Narrow screens: Galaxy Z Fold cover screen & compact phones (<= 380px) */
+        @media (max-width: 380px) {
+            #ui-layer {
+                top: calc(12px + var(--sat));
+                left: calc(12px + var(--sal));
+            }
+            h1 {
+                font-size: 1rem;
+                letter-spacing: 1.2px;
+            }
+            p {
+                font-size: 0.7rem;
+            }
+            .button-container {
+                left: calc(8px + var(--sal));
+                right: calc(8px + var(--sar));
+                bottom: calc(50px + var(--sab));
+            }
+            .btn-group {
+                gap: 5px;
+            }
+            .count-group {
+                gap: 4px;
+            }
+            button {
+                padding: 6px 10px;
+                font-size: 0.66rem;
+                letter-spacing: 0.4px;
+            }
+            .count-btn {
+                padding: 4px 7px;
+                font-size: 0.62rem;
+                letter-spacing: 0.2px;
+            }
+            #btn-remove-bg {
+                padding: 5px 8px;
+            }
+            #btn-remove-bg svg {
+                width: 18px;
+                height: 12px;
+            }
+            .spin-control {
+                left: calc(10px + var(--sal));
+                bottom: calc(10px + var(--sab));
+            }
+            #btn-fullscreen,
+            #btn-hide-ui {
+                bottom: calc(12px + var(--sab));
+                width: 24px;
+                height: 24px;
+            }
+            #btn-fullscreen {
+                right: calc(10px + var(--sar));
+            }
+            #btn-hide-ui {
+                right: calc(40px + var(--sar));
+            }
+        }
+
+        /* Short landscape phones */
+        @media (max-height: 480px) {
+            #ui-layer {
+                top: calc(10px + var(--sat));
+                left: calc(12px + var(--sal));
+            }
+            h1 {
+                font-size: 1rem;
+            }
+            p {
+                display: none;
+            }
+            .button-container {
+                bottom: calc(12px + var(--sab));
+                right: calc(74px + var(--sar));
+                left: auto;
+                max-width: calc(100vw - 190px);
+                align-items: flex-end;
+            }
+            .btn-group,
+            .count-group {
+                width: auto;
+                justify-content: flex-end;
+                gap: 5px;
+                margin-bottom: 0;
+            }
+            .spin-control {
+                left: calc(12px + var(--sal));
+                bottom: calc(12px + var(--sab));
+            }
+            button {
+                padding: 6px 10px;
+                font-size: 0.68rem;
+            }
+            .count-btn {
+                padding: 4px 8px;
+                font-size: 0.64rem;
+            }
+            #upload-hint {
+                display: none;
+            }
+            #btn-fullscreen,
+            #btn-hide-ui {
+                bottom: calc(14px + var(--sab));
+                width: 24px;
+                height: 24px;
+            }
+            #btn-fullscreen {
+                right: calc(12px + var(--sar));
+            }
+            #btn-hide-ui {
+                right: calc(42px + var(--sar));
+            }
         }
     </style>
     <!-- Import Three.js -->
@@ -585,6 +802,9 @@
 
             // 6. Event Listeners
             window.addEventListener('resize', onWindowResize, false);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', onWindowResize, false);
+            }
 
             // Mouse/Touch
             document.addEventListener('mousedown', onMouseDown, false);
