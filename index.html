@@ -193,36 +193,40 @@
         #btn-fullscreen,
         #btn-hide-ui {
             position: fixed;
-            bottom: 8px;
+            bottom: 6px;
             z-index: 25;
-            width: 28px;
-            height: 28px;
+            width: 20px;
+            height: 20px;
             padding: 0;
-            border-radius: 8px;
+            border-radius: 6px;
             display: flex;
             align-items: center;
             justify-content: center;
             letter-spacing: 0;
         }
         #btn-fullscreen {
-            right: 8px;
+            right: 6px;
         }
         #btn-hide-ui {
-            right: 42px;
+            right: 30px;
         }
-        #btn-fullscreen svg,
+        #btn-fullscreen svg {
+            width: 11px;
+            height: 11px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 2.2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
         #btn-hide-ui svg {
             width: 14px;
             height: 14px;
             stroke: currentColor;
             fill: none;
-            stroke-width: 2;
+            stroke-width: 2.2;
             stroke-linecap: round;
             stroke-linejoin: round;
-        }
-        #btn-hide-ui svg {
-            width: 18px;
-            height: 18px;
         }
         #ui-layer,
         .button-container,
