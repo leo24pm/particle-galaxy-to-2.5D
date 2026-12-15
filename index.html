@@ -233,6 +233,17 @@
             stroke-linecap: round;
             stroke-linejoin: round;
         }
+        #upload-hint {
+            position: fixed;
+            bottom: 8px;
+            right: 58px;
+            z-index: 20;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 0.78rem;
+            line-height: 16px;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+        }
         #ui-layer,
         .button-container,
         .spin-control {
@@ -241,6 +252,7 @@
         body.ui-hidden #ui-layer,
         body.ui-hidden .button-container,
         body.ui-hidden .spin-control,
+        body.ui-hidden #upload-hint,
         body.ui-hidden #warning-toast {
             opacity: 0 !important;
             pointer-events: none !important;
@@ -316,7 +328,6 @@
     <div id="drop-zone-msg">Drop Image Here</div>
 
     <div class="button-container">
-        <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image</div>
         <input type="file" id="image-upload" accept="image/*,.jif,.jfif,.svg,.heic,.heif,.raw" style="display:none">
         <div class="btn-group">
             <div class="count-group">
@@ -337,6 +348,8 @@
     <div class="spin-control">
         <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause</button>
     </div>
+
+    <div id="upload-hint">Upload or Drag &amp; Drop an image</div>
 
     <button id="btn-hide-ui" onclick="toggleHideUI()" title="Hide UI" aria-label="Hide UI">
         <svg viewBox="0 0 24 24">
