@@ -273,7 +273,7 @@
     </div>
 
     <div class="controls-hint">
-        Click & Drag to Rotate • Scroll to Zoom
+        Left Drag to Rotate • Middle Drag to Pan • Scroll to Zoom
     </div>
 
     <div id="canvas-container"></div>
@@ -294,6 +294,7 @@
 
         let scene, camera, renderer, points, geometry, material;
         let isDragging = false;
+        let isPanning = false;
         let previousMousePosition = { x: 0, y: 0 };
         let rotationSpeed = { x: 0, y: 0 };
         let lastPinchDist = null;
@@ -377,6 +378,7 @@
             document.addEventListener('mousedown', onMouseDown, false);
             document.addEventListener('mouseup', onMouseUp, false);
             document.addEventListener('mousemove', onMouseMove, false);
+            window.addEventListener('blur', onMouseUp, false);
             document.addEventListener('wheel', onMouseWheel, { passive: false });
             document.addEventListener('touchstart', onTouchStart, { passive: false });
             document.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -2172,16 +2174,37 @@
         }
         function onMouseDown(event) {
             if (event.target.closest('button')) return;
-            isDragging = true;
-            previousMousePosition = { x: event.clientX, y: event.clientY };
+            if (event.button === 1) {
+                event.preventDefault();
+                isPanning = true;
+                isDragging = false;
+                document.body.style.cursor = 'grabbing';
+                previousMousePosition = { x: event.clientX, y: event.clientY };
+            } else if (event.button === 0) {
+                isDragging = true;
+                isPanning = false;
+                previousMousePosition = { x: event.clientX, y: event.clientY };
+            }
         }
-        function onMouseUp() { isDragging = false; }
+        function onMouseUp() {
+            isDragging = false;
+            isPanning = false;
+            document.body.style.cursor = '';
+        }
         function onMouseMove(event) {
-            if (!isDragging) return;
+            if (!isDragging && !isPanning) return;
             const deltaMove = { x: event.clientX - previousMousePosition.x, y: event.clientY - previousMousePosition.y };
-            points.rotation.y += deltaMove.x * 0.005;
-            points.rotation.x += deltaMove.y * 0.005;
-            rotationSpeed = { x: deltaMove.x * 0.002, y: deltaMove.y * 0.002 };
+            if (isPanning) {
+                const dist = Math.abs(camera.position.z - points.position.z);
+                const visibleHeight = 2 * Math.tan((camera.fov * Math.PI / 180) / 2) * dist;
+                const worldPerPixel = visibleHeight / Math.max(window.innerHeight, 1);
+                camera.position.x -= deltaMove.x * worldPerPixel;
+                camera.position.y += deltaMove.y * worldPerPixel;
+            } else if (isDragging) {
+                points.rotation.y += deltaMove.x * 0.005;
+                points.rotation.x += deltaMove.y * 0.005;
+                rotationSpeed = { x: deltaMove.x * 0.002, y: deltaMove.y * 0.002 };
+            }
             previousMousePosition = { x: event.clientX, y: event.clientY };
         }
         function onMouseWheel(event) {
