@@ -523,6 +523,7 @@
         let aiDepthLoading = false;
         let lastAIDepthMap = null; // { data: Float32Array (0..1), width, height }
         let activeUploadToken = 0;
+        let activeDepthToken = 0;
         let activeInferTimer = null;
         let pendingAutoTransitionTo3D = false;
         let originalMorphDone = false;
@@ -1324,6 +1325,7 @@
 
         function startImageMorph(img) {
             const token = ++activeUploadToken;
+            const depthToken = ++activeDepthToken;
             if (autoTransitionTimer) {
                 clearTimeout(autoTransitionTimer);
                 autoTransitionTimer = null;
@@ -1355,7 +1357,7 @@
                 }, 350);
             });
 
-            runAIDepthForCurrentImage(token);
+            runAIDepthForCurrentImage(depthToken);
         }
 
         async function processImage(file) {
@@ -1889,7 +1891,67 @@
             return { data: normData, width: dw, height: dh };
         }
 
-        async function runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish) {
+        function buildDepthInputDataUrl(img, maxDim) {
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const tmpCanvas = document.createElement('canvas');
+            tmpCanvas.width = Math.max(16, Math.round(img.width * scale));
+            tmpCanvas.height = Math.max(16, Math.round(img.height * scale));
+            const ctx = tmpCanvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, tmpCanvas.width, tmpCanvas.height);
+
+            if (bgRemoved && lastBGMask) {
+                try {
+                    const imgData = ctx.getImageData(0, 0, tmpCanvas.width, tmpCanvas.height);
+                    const px = imgData.data;
+                    const w = tmpCanvas.width;
+                    const h = tmpCanvas.height;
+                    const invW = w > 1 ? 1 / (w - 1) : 0;
+                    const invH = h > 1 ? 1 / (h - 1) : 0;
+                    for (let y = 0; y < h; y++) {
+                        const v = y * invH;
+                        for (let x = 0; x < w; x++) {
+                            const alpha = sampleBilinearMask(lastBGMask, x * invW, v);
+                            const i4 = (y * w + x) * 4;
+                            if (alpha < 0.08) {
+                                px[i4] = 0;
+                                px[i4 + 1] = 0;
+                                px[i4 + 2] = 0;
+                            } else if (alpha < 0.99) {
+                                px[i4] = Math.round(px[i4] * alpha);
+                                px[i4 + 1] = Math.round(px[i4 + 1] * alpha);
+                                px[i4 + 2] = Math.round(px[i4 + 2] * alpha);
+                            }
+                        }
+                    }
+                    ctx.putImageData(imgData, 0, 0);
+                } catch (_) {
+                    // Fallback to unmasked canvas if tainted
+                }
+            }
+            return tmpCanvas.toDataURL('image/jpeg', 0.92);
+        }
+
+        function resetAIDepthState() {
+            activeDepthToken++;
+            lastAIDepthMap = null;
+            aiDepthLoading = false;
+            pendingAutoTransitionTo3D = false;
+            if (activeInferTimer) {
+                activeInferTimer.stop();
+                activeInferTimer = null;
+            }
+            if (autoTransitionTimer) {
+                clearTimeout(autoTransitionTimer);
+                autoTransitionTimer = null;
+            }
+            const btn3d = document.getElementById('btn-mode-3d');
+            if (btn3d) {
+                btn3d.disabled = false;
+                btn3d.textContent = '2.5D';
+            }
+        }
+
+        async function runAIDepthOnMainThread(depthToken, dataUrl, btn3d, countdown, finish) {
             try {
                 if (!mainThreadEstimator) {
                     const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
@@ -1926,17 +1988,17 @@
                     }
                 }
 
-                if (token !== activeUploadToken) { finish(); return; }
+                if (depthToken !== activeDepthToken) { finish(); return; }
                 if (countdown) countdown.enterInfer(4);
 
                 const result = await mainThreadEstimator(dataUrl);
-                if (token !== activeUploadToken) { finish(); return; }
+                if (depthToken !== activeDepthToken) { finish(); return; }
 
                 lastAIDepthMap = smoothAndNormalizeDepth(result);
                 finish();
                 if (currentShape === 'image') {
                     if (pendingAutoTransitionTo3D && originalMorphDone) {
-                        triggerHeightShiftTo25D(token);
+                        triggerHeightShiftTo25D(activeUploadToken);
                     } else if (imageMode === '3d') {
                         buildImageFromElement(lastLoadedImg, false, true);
                         morphTo('image', 1200);
@@ -1945,8 +2007,9 @@
             } catch (err) {
                 console.error('Main-thread AI Depth failed:', err);
                 finish();
+                if (depthToken !== activeDepthToken) return;
                 if (currentShape === 'image' && ((pendingAutoTransitionTo3D && originalMorphDone) || imageMode === '3d')) {
-                    triggerHeightShiftTo25D(token);
+                    triggerHeightShiftTo25D(activeUploadToken);
                 }
                 if (btn3d) {
                     btn3d.textContent = '2.5D (Fallback)';
@@ -1955,7 +2018,7 @@
             }
         }
 
-        function runAIDepthForCurrentImage(token) {
+        function runAIDepthForCurrentImage(depthToken) {
             if (!lastLoadedImg) return;
             const btn3d = document.getElementById('btn-mode-3d');
             if (activeInferTimer) {
@@ -1968,7 +2031,7 @@
             activeInferTimer = countdown;
 
             const finish = () => {
-                if (token !== activeUploadToken) return;
+                if (depthToken !== activeDepthToken) return;
                 if (activeInferTimer) {
                     activeInferTimer.stop();
                     activeInferTimer = null;
@@ -1982,23 +2045,18 @@
                 // Downscale for fast, low-memory inference (384px on phones, 518px on desktop)
                 const isMobileDevice = window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
                 const maxDim = isMobileDevice ? 384 : 518;
-                const scale = Math.min(1, maxDim / Math.max(lastLoadedImg.width, lastLoadedImg.height));
-                const tmpCanvas = document.createElement('canvas');
-                tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
-                tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
-                tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
-                const dataUrl = tmpCanvas.toDataURL('image/jpeg', 0.92);
+                const dataUrl = buildDepthInputDataUrl(lastLoadedImg, maxDim);
 
                 // On file:// (double-clicking index.html), browsers block blob: Web Workers -> run on main thread instead
                 if (window.location.protocol === 'file:') {
-                    runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish);
+                    runAIDepthOnMainThread(depthToken, dataUrl, btn3d, countdown, finish);
                     return;
                 }
 
                 const worker = getDepthWorker();
                 worker.onmessage = (e) => {
                     const msg = e.data;
-                    if (msg.token !== activeUploadToken) return;
+                    if (msg.token !== activeDepthToken) return;
 
                     if (msg.type === 'download') {
                         countdown.updateDownload(msg.progress);
@@ -2009,7 +2067,7 @@
                         finish();
                         if (currentShape === 'image') {
                             if (pendingAutoTransitionTo3D && originalMorphDone) {
-                                triggerHeightShiftTo25D(token);
+                                triggerHeightShiftTo25D(activeUploadToken);
                             } else if (imageMode === '3d') {
                                 buildImageFromElement(lastLoadedImg, false, true);
                                 morphTo('image', 1200);
@@ -2017,41 +2075,47 @@
                         }
                     } else if (msg.type === 'error') {
                         console.error('Worker AI Depth failed, trying main thread:', msg.message);
-                        runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish);
+                        runAIDepthOnMainThread(depthToken, dataUrl, btn3d, countdown, finish);
                     }
                 };
                 worker.onerror = (err) => {
                     console.error('Depth worker error, trying main thread:', err);
                     depthWorker = null;
-                    runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish);
+                    runAIDepthOnMainThread(depthToken, dataUrl, btn3d, countdown, finish);
                 };
 
-                worker.postMessage({ token, dataUrl });
+                worker.postMessage({ token: depthToken, dataUrl });
             } catch (err) {
                 console.error('Failed to start AI Depth worker, trying main thread:', err);
-                const tmpCanvas = document.createElement('canvas');
-                const scale = Math.min(1, 518 / Math.max(lastLoadedImg.width, lastLoadedImg.height));
-                tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
-                tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
-                tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
-                runAIDepthOnMainThread(token, tmpCanvas.toDataURL('image/jpeg', 0.92), btn3d, countdown, finish);
+                runAIDepthOnMainThread(depthToken, buildDepthInputDataUrl(lastLoadedImg, 518), btn3d, countdown, finish);
             }
         }
 
         window.setImageMode = function(mode) {
             if (!lastLoadedImg) return;
+            const wasImage = currentShape === 'image';
+
+            if (mode === 'original') {
+                // Unapply Depth Anything and clear its cached depth map so user has pure flat photo (e.g. to remove BG first)
+                resetAIDepthState();
+                imageMode = 'original';
+                updateImageModeButtons();
+                buildImageFromElement(lastLoadedImg, false, wasImage);
+                morphTo('image', wasImage ? 1200 : 1800);
+                return;
+            }
+
             pendingAutoTransitionTo3D = false;
             if (autoTransitionTimer) {
                 clearTimeout(autoTransitionTimer);
                 autoTransitionTimer = null;
             }
             imageMode = mode;
-            const wasImage = currentShape === 'image';
             updateImageModeButtons();
 
             if (mode === '3d' && !lastAIDepthMap) {
                 if (!aiDepthLoading) {
-                    runAIDepthForCurrentImage(activeUploadToken);
+                    runAIDepthForCurrentImage(++activeDepthToken);
                 }
                 if (!wasImage) {
                     buildImageFromElement(lastLoadedImg, false, false);
