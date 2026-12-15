@@ -1981,12 +1981,14 @@
         }
 
         let isResizingPool = false;
+        let activeDensityTweenToken = 0;
 
         function applyParticleCount(newCount) {
             const prevDrawCount = geometry.drawRange.count;
             const prevConfigCount = config.particleCount;
-            if (newCount === prevConfigCount && prevDrawCount === newCount) return;
+            if (newCount === prevConfigCount && prevDrawCount === newCount && material.uniforms.uMorph.value >= 0.999) return;
 
+            const tweenToken = ++activeDensityTweenToken;
             TWEEN.removeAll();
             if (pendingAutoTransitionTo3D && currentShape === 'image') {
                 originalMorphDone = true;
@@ -2053,8 +2055,10 @@
             const targetState = getShapeRenderState(currentShape);
             const parentTable = currentShape === 'galaxy' ? masterGalaxyParent : (currentShape === 'image' ? masterImageParent : null);
 
-            if (newCount > prevCount) {
-                // EXPAND: existing 0..prevCount stars stay 100% still; new stars smoothly separate locally without stacking onto shared parent points!
+            const startEffCount = Math.max(1, prevGalaxyScale > 0 ? BASE_PARTICLES / (prevGalaxyScale * prevGalaxyScale) : prevCount);
+
+            if (newCount >= prevCount) {
+                // EXPAND (or restore interrupted shrink): existing stars stay still; new/dimmed stars smoothly restore to full brightness!
                 targetPosArr.set(targetState.positions, 0);
                 targetColArr.set(targetState.colors, 0);
                 targetAlphaArr.fill(255, 0, newCount);
@@ -2092,16 +2096,28 @@
 
                 const animData = { morph: 0, alpha: prevAlpha };
                 requestAnimationFrame(() => {
+                    if (tweenToken !== activeDensityTweenToken) return;
                     new TWEEN.Tween(animData)
                         .to({ morph: 1, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.Out)
                         .onUpdate(() => {
                             const m = animData.morph;
-                            const effCount = Math.max(1, prevCount + (newCount - prevCount) * m);
+                            const effCount = Math.max(1, startEffCount + (newCount - startEffCount) * m);
                             material.uniforms.uMorph.value = m;
                             material.uniforms.uGridSpacing.value = currentShape === 'image' ? getImageSpacingForCount(effCount) : targetState.spacing;
                             material.uniforms.uGalaxySizeScale.value = Math.sqrt(BASE_PARTICLES / effCount);
                             material.uniforms.uAlphaScale.value = animData.alpha;
+                        })
+                        .onComplete(() => {
+                            if (tweenToken !== activeDensityTweenToken) return;
+                            startAlphaArr.fill(255, 0, newCount);
+                            targetAlphaArr.fill(255, 0, newCount);
+                            uploadRange(startAlphaAttr, newCount);
+                            uploadRange(targetAlphaAttr, newCount);
+                            material.uniforms.uGridSpacing.value = targetState.spacing;
+                            material.uniforms.uGalaxySizeScale.value = targetState.galaxyScale;
+                            material.uniforms.uAlphaScale.value = targetState.alpha;
+                            material.uniforms.uMorph.value = 1.0;
                         })
                         .start();
                 });
@@ -2136,18 +2152,20 @@
 
                 const animData = { morph: 0, alpha: prevAlpha };
                 requestAnimationFrame(() => {
+                    if (tweenToken !== activeDensityTweenToken) return;
                     new TWEEN.Tween(animData)
                         .to({ morph: 1, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.InOut)
                         .onUpdate(() => {
                             const m = animData.morph;
-                            const effCount = Math.max(1, prevCount + (newCount - prevCount) * m);
+                            const effCount = Math.max(1, startEffCount + (newCount - startEffCount) * m);
                             material.uniforms.uMorph.value = m;
                             material.uniforms.uGridSpacing.value = currentShape === 'image' ? getImageSpacingForCount(effCount) : targetState.spacing;
                             material.uniforms.uGalaxySizeScale.value = Math.sqrt(BASE_PARTICLES / effCount);
                             material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .onComplete(() => {
+                            if (tweenToken !== activeDensityTweenToken) return;
                             // Extra stars are already at alpha 0.0 -> clamping drawRange is 100% invisible!
                             geometry.setDrawRange(0, newCount);
                             posArr.set(targetState.positions, 0);
@@ -2162,6 +2180,9 @@
                             uploadRange(targetColAttr, newCount);
                             uploadRange(startAlphaAttr, newCount);
                             uploadRange(targetAlphaAttr, newCount);
+                            material.uniforms.uGridSpacing.value = targetState.spacing;
+                            material.uniforms.uGalaxySizeScale.value = targetState.galaxyScale;
+                            material.uniforms.uAlphaScale.value = targetState.alpha;
                             material.uniforms.uMorph.value = 1.0;
                         })
                         .start();
@@ -2205,6 +2226,7 @@
             if (shape === currentShape && shape !== 'image') return;
             if (shape === 'image' && !imageLoaded) return;
 
+            activeDensityTweenToken++;
             TWEEN.removeAll();
             if (shape === 'galaxy') {
                 pendingAutoTransitionTo3D = false;
