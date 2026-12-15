@@ -2107,15 +2107,17 @@
                 geometry.setDrawRange(0, newCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing, galaxyScale: prevGalaxyScale, alpha: prevAlpha };
+                const animData = { morph: 0, alpha: prevAlpha };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing, galaxyScale: targetState.galaxyScale, alpha: targetState.alpha }, 1000)
+                        .to({ morph: 1, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.Out)
                         .onUpdate(() => {
-                            material.uniforms.uMorph.value = animData.morph;
-                            material.uniforms.uGridSpacing.value = animData.spacing;
-                            material.uniforms.uGalaxySizeScale.value = animData.galaxyScale;
+                            const m = animData.morph;
+                            const effCount = Math.max(1, prevCount + (newCount - prevCount) * m);
+                            material.uniforms.uMorph.value = m;
+                            material.uniforms.uGridSpacing.value = currentShape === 'image' ? getImageSpacingForCount(effCount) : targetState.spacing;
+                            material.uniforms.uGalaxySizeScale.value = Math.sqrt(BASE_PARTICLES / effCount);
                             material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .start();
@@ -2147,15 +2149,17 @@
                 uploadRange(targetAlphaAttr, prevCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing, galaxyScale: prevGalaxyScale, alpha: prevAlpha };
+                const animData = { morph: 0, alpha: prevAlpha };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing, galaxyScale: targetState.galaxyScale, alpha: targetState.alpha }, 1000)
+                        .to({ morph: 1, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.InOut)
                         .onUpdate(() => {
-                            material.uniforms.uMorph.value = animData.morph;
-                            material.uniforms.uGridSpacing.value = animData.spacing;
-                            material.uniforms.uGalaxySizeScale.value = animData.galaxyScale;
+                            const m = animData.morph;
+                            const effCount = Math.max(1, prevCount + (newCount - prevCount) * m);
+                            material.uniforms.uMorph.value = m;
+                            material.uniforms.uGridSpacing.value = currentShape === 'image' ? getImageSpacingForCount(effCount) : targetState.spacing;
+                            material.uniforms.uGalaxySizeScale.value = Math.sqrt(BASE_PARTICLES / effCount);
                             material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .onComplete(() => {
