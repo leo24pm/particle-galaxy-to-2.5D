@@ -436,31 +436,36 @@
             .btn-group {
                 width: 100%;
                 justify-content: center;
-                gap: 6px;
+                gap: 5px;
+                padding-left: 78px;
+                padding-right: 52px;
+                box-sizing: border-box;
             }
             .count-group {
-                width: 100%;
+                width: calc(100% + 130px);
+                margin-left: -78px;
+                margin-right: -52px;
                 justify-content: center;
                 gap: 4px;
                 margin-bottom: 2px;
             }
             #btn-spin-toggle {
-                position: relative;
-                left: auto;
-                bottom: auto;
+                position: fixed;
+                left: calc(8px + var(--sal));
+                bottom: calc(8px + var(--sab));
             }
             button {
-                padding: 6px 12px;
-                font-size: 0.7rem;
+                padding: 6px 11px;
+                font-size: 0.69rem;
                 letter-spacing: 0.5px;
             }
             .count-btn {
                 padding: 4px 8px;
-                font-size: 0.65rem;
+                font-size: 0.64rem;
                 letter-spacing: 0.3px;
             }
             #btn-remove-bg {
-                padding: 5px 10px;
+                padding: 5px 9px;
             }
             #btn-remove-bg svg {
                 width: 20px;
@@ -471,28 +476,28 @@
             }
             #btn-fullscreen,
             #btn-hide-ui {
-                top: calc(14px + var(--sat));
-                bottom: auto;
-                width: 24px;
-                height: 24px;
-                border-radius: 7px;
+                top: auto;
+                bottom: calc(10px + var(--sab));
+                width: 20px;
+                height: 20px;
+                border-radius: 6px;
             }
             #btn-fullscreen {
-                right: calc(10px + var(--sar));
+                right: calc(8px + var(--sar));
             }
             #btn-hide-ui {
-                right: calc(40px + var(--sar));
+                right: calc(32px + var(--sar));
             }
             #btn-fullscreen svg {
-                width: 13px;
-                height: 13px;
+                width: 11px;
+                height: 11px;
             }
             #btn-hide-ui svg {
-                width: 16px;
-                height: 16px;
+                width: 14px;
+                height: 14px;
             }
             #warning-toast {
-                top: calc(46px + var(--sat));
+                top: calc(12px + var(--sat));
                 font-size: 0.75rem;
                 padding: 9px 14px;
             }
@@ -518,22 +523,31 @@
             }
             .btn-group {
                 gap: 4px;
+                padding-left: 68px;
+                padding-right: 46px;
             }
             .count-group {
+                width: calc(100% + 114px);
+                margin-left: -68px;
+                margin-right: -46px;
                 gap: 3px;
             }
+            #btn-spin-toggle {
+                left: calc(6px + var(--sal));
+                bottom: calc(6px + var(--sab));
+            }
             button {
-                padding: 5px 9px;
-                font-size: 0.65rem;
+                padding: 5px 8px;
+                font-size: 0.63rem;
                 letter-spacing: 0.3px;
             }
             .count-btn {
                 padding: 4px 6px;
-                font-size: 0.61rem;
+                font-size: 0.6rem;
                 letter-spacing: 0.2px;
             }
             #btn-remove-bg {
-                padding: 4px 8px;
+                padding: 4px 7px;
             }
             #btn-remove-bg svg {
                 width: 18px;
@@ -541,15 +555,15 @@
             }
             #btn-fullscreen,
             #btn-hide-ui {
-                top: calc(12px + var(--sat));
-                width: 22px;
-                height: 22px;
+                bottom: calc(8px + var(--sab));
+                width: 19px;
+                height: 19px;
             }
             #btn-fullscreen {
-                right: calc(8px + var(--sar));
+                right: calc(6px + var(--sar));
             }
             #btn-hide-ui {
-                right: calc(34px + var(--sar));
+                right: calc(29px + var(--sar));
             }
         }
 
