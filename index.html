@@ -190,6 +190,29 @@
             background: rgba(255, 255, 255, 0.3);
             border-color: white;
         }
+        #btn-fullscreen {
+            position: fixed;
+            bottom: 8px;
+            right: 8px;
+            z-index: 25;
+            width: 28px;
+            height: 28px;
+            padding: 0;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            letter-spacing: 0;
+        }
+        #btn-fullscreen svg {
+            width: 14px;
+            height: 14px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
 
         h1 {
             margin: 0;
@@ -274,6 +297,15 @@
     <div class="spin-control">
         <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause</button>
     </div>
+
+    <button id="btn-fullscreen" onclick="toggleFullscreen()" title="Fullscreen" aria-label="Toggle Fullscreen">
+        <svg viewBox="0 0 24 24">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <polyline points="21 15 21 21 15 21"></polyline>
+            <polyline points="3 9 3 3 9 3"></polyline>
+        </svg>
+    </button>
 
     <div id="canvas-container"></div>
 
@@ -2306,6 +2338,32 @@
                 btn.classList.toggle('active', isSpinPaused);
             }
         };
+
+        function updateFullscreenButton() {
+            const btn = document.getElementById('btn-fullscreen');
+            if (!btn) return;
+            const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+            btn.classList.toggle('active', isFs);
+            btn.title = isFs ? 'Exit Fullscreen' : 'Fullscreen';
+            btn.innerHTML = isFs
+                ? '<svg viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><polyline points="14 20 14 14 20 14"></polyline><polyline points="10 4 10 10 4 10"></polyline></svg>'
+                : '<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><polyline points="21 15 21 21 15 21"></polyline><polyline points="3 9 3 3 9 3"></polyline></svg>';
+        }
+
+        window.toggleFullscreen = function() {
+            const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+            if (!isFs) {
+                const el = document.documentElement;
+                const req = el.requestFullscreen || el.webkitRequestFullscreen;
+                if (req) req.call(el);
+            } else {
+                const exit = document.exitFullscreen || document.webkitExitFullscreen;
+                if (exit) exit.call(document);
+            }
+        };
+
+        document.addEventListener('fullscreenchange', updateFullscreenButton);
+        document.addEventListener('webkitfullscreenchange', updateFullscreenButton);
 
         let lastFrameTime = performance.now();
 
