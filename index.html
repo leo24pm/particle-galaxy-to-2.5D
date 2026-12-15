@@ -183,28 +183,33 @@
             overflow: hidden;
             background: linear-gradient(
                 180deg,
-                rgba(255, 255, 255, 0.09) 0%,
-                rgba(255, 255, 255, 0.02) 55%,
+                rgba(255, 255, 255, 0.08) 0%,
+                rgba(255, 255, 255, 0.015) 55%,
                 rgba(255, 255, 255, 0.05) 100%
             );
-            border: 1px solid rgba(255, 255, 255, 0.28);
+            border: 1px solid rgba(255, 255, 255, 0.30);
             color: rgba(255, 255, 255, 0.96);
             padding: 10px 20px;
             border-radius: 999px;
             cursor: pointer;
-            backdrop-filter: blur(3px) saturate(140%) brightness(1.06);
-            -webkit-backdrop-filter: blur(3px) saturate(140%) brightness(1.06);
+            backdrop-filter: blur(2px) saturate(150%) brightness(1.08);
+            -webkit-backdrop-filter: blur(2px) saturate(150%) brightness(1.08);
             box-shadow:
-                inset 0 1px 0.5px rgba(255, 255, 255, 0.52),
-                inset 0 -1px 0.5px rgba(255, 255, 255, 0.14),
-                0 4px 14px rgba(0, 0, 0, 0.28);
-            text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+                inset 0 1.5px 1px rgba(255, 255, 255, 0.65),
+                inset 0 -1.5px 1px rgba(255, 255, 255, 0.22),
+                inset 2px 0 2px rgba(255, 255, 255, 0.14),
+                inset -2px 0 2px rgba(255, 255, 255, 0.14),
+                0 4px 16px rgba(0, 0, 0, 0.30);
+            text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
             transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
             font-family: inherit;
             text-transform: uppercase;
             letter-spacing: 1px;
             font-size: 0.8rem;
             pointer-events: auto;
+        }
+        body.liquid-refract button {
+            backdrop-filter: url(#liquid-glass) blur(1.5px) saturate(155%) brightness(1.08);
         }
         button::before {
             content: '';
@@ -396,6 +401,16 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
 </head>
 <body>
+    <!-- Optical light-bending lens filter for liquid glass buttons -->
+    <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
+        <defs>
+            <filter id="liquid-glass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+                <feTurbulence type="fractalNoise" baseFrequency="0.012 0.028" numOctaves="1" seed="3" result="noise" />
+                <feGaussianBlur in="noise" stdDeviation="4" result="smoothMap" />
+                <feDisplacementMap in="SourceGraphic" in2="smoothMap" scale="16" xChannelSelector="R" yChannelSelector="G" />
+            </filter>
+        </defs>
+    </svg>
 
     <div id="ui-layer">
         <h1>Particle System</h1>
@@ -3098,6 +3113,11 @@
         function onTouchEnd(event) {
             if (event.touches.length < 2) lastPinchDist = null;
             if (event.touches.length === 0) isDragging = false;
+        }
+
+        // Enable SVG optical refraction filter on Chromium browsers (clean blur fallback on Safari/Firefox)
+        if (window.chrome) {
+            document.body.classList.add('liquid-refract');
         }
 
         init();
