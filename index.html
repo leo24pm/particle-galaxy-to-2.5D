@@ -1271,7 +1271,7 @@
             bgRemoved = false;
             bgRemoveLoading = false;
             if (activeBGInferTimer) {
-                clearInterval(activeBGInferTimer);
+                activeBGInferTimer.stop();
                 activeBGInferTimer = null;
             }
             imageMode = 'original';
@@ -1305,8 +1305,9 @@
             const isRaw = /\.raw$/i.test(name);
 
             const uploadBtn = document.getElementById('btn-upload');
+            let uploadCountdown = null;
             if ((isHeic || isRaw) && uploadBtn) {
-                uploadBtn.textContent = 'Decoding...';
+                uploadCountdown = createButtonCountdown(uploadBtn, 'Upload', 4, 3);
             }
 
             try {
@@ -1328,6 +1329,7 @@
             } catch (err) {
                 console.error('Failed to decode uploaded image:', err);
             } finally {
+                if (uploadCountdown) uploadCountdown.stop();
                 if (decodeSeq === activeDecodeSeq && uploadBtn) {
                     uploadBtn.textContent = 'Upload';
                 }
@@ -1348,6 +1350,51 @@
             const v11 = data[y1 * width + x1];
 
             return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+        }
+
+        function createButtonCountdown(btn, label, initialEstSec, inferEstSec) {
+            let phaseStartMs = performance.now();
+            let currentEstSec = Math.max(2, initialEstSec || 6);
+            let downloadStartMs = null;
+            let etaFromDownload = null;
+
+            const render = () => {
+                if (!btn) return;
+                const elapsed = (performance.now() - phaseStartMs) / 1000;
+                let rem;
+                if (etaFromDownload !== null) {
+                    rem = Math.max(1, Math.ceil(etaFromDownload));
+                } else {
+                    rem = Math.max(1, Math.ceil(currentEstSec * Math.exp(-elapsed / currentEstSec)));
+                }
+                btn.textContent = `${label} ${rem}s`;
+            };
+
+            render();
+            const timerId = setInterval(render, 200);
+
+            return {
+                updateDownload(progress) {
+                    if (typeof progress !== 'number' || progress <= 0 || progress >= 100) return;
+                    if (downloadStartMs === null) downloadStartMs = performance.now();
+                    const dlElapsed = (performance.now() - downloadStartMs) / 1000;
+                    if (progress >= 3 && dlElapsed > 0.3) {
+                        const dlRem = dlElapsed * ((100 - progress) / progress);
+                        etaFromDownload = Math.min(99, dlRem + (inferEstSec || 3));
+                        render();
+                    }
+                },
+                enterInfer(estSec) {
+                    etaFromDownload = null;
+                    downloadStartMs = null;
+                    phaseStartMs = performance.now();
+                    currentEstSec = Math.max(2, estSec || inferEstSec || 4);
+                    render();
+                },
+                stop() {
+                    clearInterval(timerId);
+                }
+            };
         }
 
         function sampleBilinearMask(map, u, v) {
@@ -1480,7 +1527,7 @@
             return bgWorker;
         }
 
-        async function runBGRemovalOnMainThread(token, dataUrl, isMobile, btnBg, finish) {
+        async function runBGRemovalOnMainThread(token, dataUrl, isMobile, countdown, finish) {
             try {
                 if (!mainThreadBGSegmenter) {
                     const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
@@ -1489,9 +1536,8 @@
                         env.useBrowserCache = false;
                     }
                     const onProgress = (info) => {
-                        if (btnBg && info && typeof info.progress === 'number') {
-                            const remaining = Math.max(1, 100 - Math.round(info.progress));
-                            btnBg.textContent = 'BG ' + remaining;
+                        if (countdown && info && typeof info.progress === 'number') {
+                            countdown.updateDownload(info.progress);
                         }
                     };
                     if (!isMobile) {
@@ -1517,7 +1563,7 @@
                     }
                 }
                 if (token !== activeUploadToken) { finish(); return; }
-                if (btnBg) btnBg.textContent = 'BG ...';
+                if (countdown) countdown.enterInfer(6);
 
                 const output = await mainThreadBGSegmenter(dataUrl);
                 if (token !== activeUploadToken) { finish(); return; }
@@ -1541,19 +1587,18 @@
             if (!lastLoadedImg) return;
             const btnBg = document.getElementById('btn-remove-bg');
             if (activeBGInferTimer) {
-                clearInterval(activeBGInferTimer);
+                activeBGInferTimer.stop();
                 activeBGInferTimer = null;
             }
             bgRemoveLoading = true;
-            if (btnBg) {
-                btnBg.disabled = true;
-                btnBg.textContent = 'BG 100';
-            }
+            if (btnBg) btnBg.disabled = true;
+            const countdown = createButtonCountdown(btnBg, 'BG', bgWorker ? 6 : 14, 6);
+            activeBGInferTimer = countdown;
 
             const finish = () => {
                 if (token !== activeUploadToken) return;
                 if (activeBGInferTimer) {
-                    clearInterval(activeBGInferTimer);
+                    activeBGInferTimer.stop();
                     activeBGInferTimer = null;
                 }
                 bgRemoveLoading = false;
@@ -1571,7 +1616,7 @@
             const dataUrl = tmpCanvas.toDataURL('image/jpeg', 0.94);
 
             if (window.location.protocol === 'file:') {
-                runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, countdown, finish);
                 return;
             }
 
@@ -1582,20 +1627,9 @@
                     if (msg.token !== activeUploadToken) return;
 
                     if (msg.type === 'download') {
-                        if (btnBg) {
-                            const remaining = Math.max(1, 100 - Math.round(msg.progress));
-                            btnBg.textContent = 'BG ' + remaining;
-                        }
+                        countdown.updateDownload(msg.progress);
                     } else if (msg.type === 'infer_start') {
-                        const startMs = performance.now();
-                        if (btnBg) btnBg.textContent = 'BG 99';
-                        if (activeBGInferTimer) clearInterval(activeBGInferTimer);
-                        activeBGInferTimer = setInterval(() => {
-                            if (!btnBg) return;
-                            const elapsedSec = (performance.now() - startMs) / 1000;
-                            const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 4.0)));
-                            btnBg.textContent = 'BG ' + remaining;
-                        }, 100);
+                        countdown.enterInfer(6);
                     } else if (msg.type === 'done') {
                         lastBGMask = { data: msg.data, width: msg.width, height: msg.height };
                         bgRemoved = true;
@@ -1606,18 +1640,18 @@
                         }
                     } else if (msg.type === 'error') {
                         console.error('BG worker error, trying main thread:', msg.message);
-                        runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                        runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, countdown, finish);
                     }
                 };
                 worker.onerror = (err) => {
                     console.error('BG worker crashed, trying main thread:', err);
                     bgWorker = null;
-                    runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                    runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, countdown, finish);
                 };
                 worker.postMessage({ token, dataUrl, isMobile: isMobileDevice });
             } catch (err) {
                 console.error('Failed to start BG worker, trying main thread:', err);
-                runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, btnBg, finish);
+                runBGRemovalOnMainThread(token, dataUrl, isMobileDevice, countdown, finish);
             }
         }
 
@@ -1792,7 +1826,7 @@
             return { data: normData, width: dw, height: dh };
         }
 
-        async function runAIDepthOnMainThread(token, dataUrl, btn3d, finish) {
+        async function runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish) {
             try {
                 if (!mainThreadEstimator) {
                     const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3');
@@ -1802,9 +1836,8 @@
                         env.useBrowserCache = false;
                     }
                     const onProgress = (info) => {
-                        if (btn3d && info && typeof info.progress === 'number') {
-                            const remaining = Math.max(1, 100 - Math.round(info.progress));
-                            btn3d.textContent = `2.5D ${remaining}`;
+                        if (countdown && info && typeof info.progress === 'number') {
+                            countdown.updateDownload(info.progress);
                         }
                     };
                     if (navigator.gpu) {
@@ -1831,7 +1864,7 @@
                 }
 
                 if (token !== activeUploadToken) { finish(); return; }
-                if (btn3d) btn3d.textContent = '2.5D ...';
+                if (countdown) countdown.enterInfer(4);
 
                 const result = await mainThreadEstimator(dataUrl);
                 if (token !== activeUploadToken) { finish(); return; }
@@ -1863,19 +1896,18 @@
             if (!lastLoadedImg) return;
             const btn3d = document.getElementById('btn-mode-3d');
             if (activeInferTimer) {
-                clearInterval(activeInferTimer);
+                activeInferTimer.stop();
                 activeInferTimer = null;
             }
             aiDepthLoading = true;
-            if (btn3d) {
-                btn3d.disabled = true;
-                btn3d.textContent = '2.5D 100';
-            }
+            if (btn3d) btn3d.disabled = true;
+            const countdown = createButtonCountdown(btn3d, '2.5D', depthWorker ? 4 : 9, 4);
+            activeInferTimer = countdown;
 
             const finish = () => {
                 if (token !== activeUploadToken) return;
                 if (activeInferTimer) {
-                    clearInterval(activeInferTimer);
+                    activeInferTimer.stop();
                     activeInferTimer = null;
                 }
                 aiDepthLoading = false;
@@ -1896,7 +1928,7 @@
 
                 // On file:// (double-clicking index.html), browsers block blob: Web Workers -> run on main thread instead
                 if (window.location.protocol === 'file:') {
-                    runAIDepthOnMainThread(token, dataUrl, btn3d, finish);
+                    runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish);
                     return;
                 }
 
@@ -1906,20 +1938,9 @@
                     if (msg.token !== activeUploadToken) return;
 
                     if (msg.type === 'download') {
-                        if (btn3d) {
-                            const remaining = Math.max(1, 100 - Math.round(msg.progress));
-                            btn3d.textContent = `2.5D ${remaining}`;
-                        }
+                        countdown.updateDownload(msg.progress);
                     } else if (msg.type === 'infer_start') {
-                        const startMs = performance.now();
-                        if (btn3d) btn3d.textContent = '2.5D 99';
-                        if (activeInferTimer) clearInterval(activeInferTimer);
-                        activeInferTimer = setInterval(() => {
-                            if (!btn3d) return;
-                            const elapsedSec = (performance.now() - startMs) / 1000;
-                            const remaining = Math.max(1, Math.round(99 * Math.exp(-elapsedSec / 3.0)));
-                            btn3d.textContent = `2.5D ${remaining}`;
-                        }, 100);
+                        countdown.enterInfer(4);
                     } else if (msg.type === 'done') {
                         lastAIDepthMap = { data: msg.data, width: msg.width, height: msg.height };
                         finish();
@@ -1933,13 +1954,13 @@
                         }
                     } else if (msg.type === 'error') {
                         console.error('Worker AI Depth failed, trying main thread:', msg.message);
-                        runAIDepthOnMainThread(token, dataUrl, btn3d, finish);
+                        runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish);
                     }
                 };
                 worker.onerror = (err) => {
                     console.error('Depth worker error, trying main thread:', err);
                     depthWorker = null;
-                    runAIDepthOnMainThread(token, dataUrl, btn3d, finish);
+                    runAIDepthOnMainThread(token, dataUrl, btn3d, countdown, finish);
                 };
 
                 worker.postMessage({ token, dataUrl });
@@ -1950,7 +1971,7 @@
                 tmpCanvas.width = Math.max(16, Math.round(lastLoadedImg.width * scale));
                 tmpCanvas.height = Math.max(16, Math.round(lastLoadedImg.height * scale));
                 tmpCanvas.getContext('2d').drawImage(lastLoadedImg, 0, 0, tmpCanvas.width, tmpCanvas.height);
-                runAIDepthOnMainThread(token, tmpCanvas.toDataURL('image/jpeg', 0.92), btn3d, finish);
+                runAIDepthOnMainThread(token, tmpCanvas.toDataURL('image/jpeg', 0.92), btn3d, countdown, finish);
             }
         }
 
