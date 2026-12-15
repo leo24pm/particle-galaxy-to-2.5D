@@ -146,7 +146,7 @@
             font-size: 0.72rem;
             letter-spacing: 0.5px;
         }
-        .spin-control {
+        #btn-spin-toggle {
             position: fixed;
             bottom: calc(30px + var(--sab));
             left: calc(30px + var(--sal));
@@ -320,13 +320,11 @@
             transition: opacity 0.25s ease;
         }
         #ui-layer,
-        .button-container,
-        .spin-control {
+        .button-container {
             transition: opacity 0.25s ease;
         }
         body.ui-hidden #ui-layer,
         body.ui-hidden .button-container,
-        body.ui-hidden .spin-control,
         body.ui-hidden #upload-hint,
         body.ui-hidden #warning-toast {
             opacity: 0 !important;
@@ -389,7 +387,7 @@
                 bottom: calc(32px + var(--sab));
                 max-width: calc(100vw - 155px - var(--sal) - var(--sar));
             }
-            .spin-control {
+            #btn-spin-toggle {
                 left: calc(20px + var(--sal));
                 bottom: calc(32px + var(--sab));
             }
@@ -430,7 +428,7 @@
             .button-container {
                 left: calc(8px + var(--sal));
                 right: calc(8px + var(--sar));
-                bottom: calc(40px + var(--sab));
+                bottom: calc(8px + var(--sab));
                 max-width: none;
                 align-items: center;
                 gap: 5px;
@@ -438,17 +436,18 @@
             .btn-group {
                 width: 100%;
                 justify-content: center;
-                gap: 5px;
+                gap: 6px;
             }
             .count-group {
                 width: 100%;
                 justify-content: center;
                 gap: 4px;
-                margin-bottom: 1px;
+                margin-bottom: 2px;
             }
-            .spin-control {
-                left: calc(8px + var(--sal));
-                bottom: calc(6px + var(--sab));
+            #btn-spin-toggle {
+                position: relative;
+                left: auto;
+                bottom: auto;
             }
             button {
                 padding: 6px 12px;
@@ -472,16 +471,17 @@
             }
             #btn-fullscreen,
             #btn-hide-ui {
-                bottom: calc(6px + var(--sab));
+                top: calc(14px + var(--sat));
+                bottom: auto;
                 width: 24px;
                 height: 24px;
                 border-radius: 7px;
             }
             #btn-fullscreen {
-                right: calc(8px + var(--sar));
+                right: calc(10px + var(--sar));
             }
             #btn-hide-ui {
-                right: calc(36px + var(--sar));
+                right: calc(40px + var(--sar));
             }
             #btn-fullscreen svg {
                 width: 13px;
@@ -492,7 +492,7 @@
                 height: 16px;
             }
             #warning-toast {
-                top: calc(12px + var(--sat));
+                top: calc(46px + var(--sat));
                 font-size: 0.75rem;
                 padding: 9px 14px;
             }
@@ -514,7 +514,7 @@
             .button-container {
                 left: calc(6px + var(--sal));
                 right: calc(6px + var(--sar));
-                bottom: calc(36px + var(--sab));
+                bottom: calc(6px + var(--sab));
             }
             .btn-group {
                 gap: 4px;
@@ -539,21 +539,17 @@
                 width: 18px;
                 height: 12px;
             }
-            .spin-control {
-                left: calc(6px + var(--sal));
-                bottom: calc(6px + var(--sab));
-            }
             #btn-fullscreen,
             #btn-hide-ui {
-                bottom: calc(6px + var(--sab));
+                top: calc(12px + var(--sat));
                 width: 22px;
                 height: 22px;
             }
             #btn-fullscreen {
-                right: calc(6px + var(--sar));
+                right: calc(8px + var(--sar));
             }
             #btn-hide-ui {
-                right: calc(32px + var(--sar));
+                right: calc(34px + var(--sar));
             }
         }
 
@@ -570,7 +566,7 @@
                 display: none;
             }
             .button-container {
-                bottom: calc(12px + var(--sab));
+                bottom: calc(10px + var(--sab));
                 right: calc(74px + var(--sar));
                 left: auto;
                 max-width: calc(100vw - 190px);
@@ -583,9 +579,10 @@
                 gap: 5px;
                 margin-bottom: 0;
             }
-            .spin-control {
+            #btn-spin-toggle {
+                position: fixed;
                 left: calc(12px + var(--sal));
-                bottom: calc(12px + var(--sab));
+                bottom: calc(10px + var(--sab));
             }
             button {
                 padding: 6px 10px;
@@ -600,7 +597,8 @@
             }
             #btn-fullscreen,
             #btn-hide-ui {
-                bottom: calc(14px + var(--sab));
+                top: auto;
+                bottom: calc(12px + var(--sab));
                 width: 24px;
                 height: 24px;
             }
@@ -652,6 +650,7 @@
                 <button class="count-btn" data-count="11000000" onclick="setParticleCount(11000000)">11M!</button>
                 <button class="count-btn" data-count="18000000" onclick="setParticleCount(18000000)">18M!</button>
             </div>
+            <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause</button>
             <span class="upload-wrap">
                 <button id="btn-upload" onclick="document.getElementById('image-upload').click()">Upload</button>
                 <span id="upload-hint">Upload or Drag &amp; Drop an image</span>
@@ -669,10 +668,6 @@
                 </svg>
             </button>
         </div>
-    </div>
-
-    <div class="spin-control">
-        <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause</button>
     </div>
 
     <button id="btn-hide-ui" onclick="toggleHideUI()" title="Hide UI" aria-label="Hide UI">
