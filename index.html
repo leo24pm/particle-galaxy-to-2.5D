@@ -254,14 +254,14 @@
 
     <div class="button-container">
         <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
-        <input type="file" id="image-upload" accept="image/*,.jif,.jfif" style="display:none">
+        <input type="file" id="image-upload" accept="image/*,.jif,.jfif,.svg,.heic,.heif,.raw" style="display:none">
         <div class="btn-group">
             <div class="count-group">
                 <button class="count-btn active" data-count="400000" onclick="setParticleCount(400000)">400,000</button>
                 <button class="count-btn" data-count="800000" onclick="setParticleCount(800000)">800,000</button>
                 <button class="count-btn" data-count="1200000" onclick="setParticleCount(1200000)">1,200,000</button>
             </div>
-            <button onclick="document.getElementById('image-upload').click()">Upload</button>
+            <button id="btn-upload" onclick="document.getElementById('image-upload').click()">Upload</button>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" style="display:none">2.5D</button>
             <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
@@ -908,7 +908,7 @@
         function isSupportedImageFile(file) {
             if (!file) return false;
             if (file.type && file.type.startsWith('image/')) return true;
-            return /\.(jif|jfif|jpe?g|png|gif|webp|bmp|avif|svg)$/i.test(file.name || '');
+            return /\.(jif|jfif|jpe?g|png|gif|webp|bmp|avif|svg|heic|heif|raw)$/i.test(file.name || '');
         }
 
         function handleDrop(e) {
@@ -933,45 +933,206 @@
             morphTo('image', 1400);
         }
 
-        function processImage(file) {
-            const isJif = /\.(jif|jfif)$/i.test(file.name || '');
-            const sourceBlob = (!file.type || !file.type.startsWith('image/')) && isJif
-                ? new Blob([file], { type: 'image/jpeg' })
-                : file;
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                const img = new Image();
-                img.onload = () => {
-                    const token = ++activeUploadToken;
-                    if (autoTransitionTimer) {
-                        clearTimeout(autoTransitionTimer);
-                        autoTransitionTimer = null;
-                    }
-                    lastLoadedImg = img;
-                    lastAIDepthMap = null;
-                    imageMode = 'original';
-                    pendingAutoTransitionTo3D = true;
-                    originalMorphDone = false;
+        let activeDecodeSeq = 0;
 
-                    // Show flat Original first, then transition to 2.5D by shifting particle heights once AI depth is ready
-                    buildImageFromElement(img, false, false);
-                    morphTo('image', 1600, () => {
-                        if (token !== activeUploadToken) return;
-                        autoTransitionTimer = setTimeout(() => {
-                            autoTransitionTimer = null;
-                            if (token !== activeUploadToken) return;
-                            originalMorphDone = true;
-                            if (pendingAutoTransitionTo3D && lastAIDepthMap && currentShape === 'image') {
-                                triggerHeightShiftTo25D(token);
-                            }
-                        }, 350);
-                    });
-
-                    runAIDepthForCurrentImage(token);
+        function loadImageFromBlob(blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onerror = () => reject(new Error('Failed to read image file'));
+                reader.onload = (event) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = () => reject(new Error('Browser could not decode image'));
+                    img.src = event.target.result;
                 };
-                img.src = event.target.result;
-            };
-            reader.readAsDataURL(sourceBlob);
+                reader.readAsDataURL(blob);
+            });
+        }
+
+        async function loadSvgFile(file) {
+            const svgText = await file.text();
+            const svgBlob = new Blob([svgText], { type: 'image/svg+xml' });
+            const img = await loadImageFromBlob(svgBlob);
+
+            let w = img.naturalWidth || img.width;
+            let h = img.naturalHeight || img.height;
+            if (!w || !h) {
+                const vbMatch = svgText.match(/viewBox\s*=\s*["']\s*[\d.-]+[\s,]+[\d.-]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*["']/i);
+                if (vbMatch) {
+                    w = parseFloat(vbMatch[1]) || 1024;
+                    h = parseFloat(vbMatch[2]) || 1024;
+                } else {
+                    w = 1024;
+                    h = 1024;
+                }
+            }
+            const maxDim = Math.max(w, h);
+            if (maxDim < 1024) {
+                const scale = 1024 / maxDim;
+                w = Math.round(w * scale);
+                h = Math.round(h * scale);
+            }
+            img.width = w;
+            img.height = h;
+            return img;
+        }
+
+        async function decodeHeicFile(file) {
+            try {
+                return await loadImageFromBlob(file);
+            } catch (_) {
+                const { heicTo } = await import('https://cdn.jsdelivr.net/npm/heic-to@1.3.0/+esm');
+                const jpegBlob = await heicTo({
+                    blob: file,
+                    type: 'image/jpeg',
+                    quality: 0.92
+                });
+                return await loadImageFromBlob(jpegBlob);
+            }
+        }
+
+        async function extractEmbeddedJpegFromRaw(uint8) {
+            const starts = [];
+            for (let i = 0; i < uint8.length - 3; i++) {
+                if (uint8[i] === 0xFF && uint8[i + 1] === 0xD8 && uint8[i + 2] === 0xFF) {
+                    starts.push(i);
+                }
+            }
+            const candidates = [];
+            for (let s = 0; s < starts.length; s++) {
+                const start = starts[s];
+                const limit = s + 1 < starts.length ? starts[s + 1] : uint8.length;
+                for (let j = limit - 2; j > start + 4096; j--) {
+                    if (uint8[j] === 0xFF && uint8[j + 1] === 0xD9) {
+                        candidates.push({ start, end: j + 2, size: j + 2 - start });
+                        break;
+                    }
+                }
+            }
+            candidates.sort((a, b) => b.size - a.size);
+            for (const c of candidates.slice(0, 5)) {
+                try {
+                    const blob = new Blob([uint8.subarray(c.start, c.end)], { type: 'image/jpeg' });
+                    const img = await loadImageFromBlob(blob);
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        return img;
+                    }
+                } catch (_) {
+                    // Try next candidate
+                }
+            }
+            return null;
+        }
+
+        async function decodeRawFile(file) {
+            const uint8 = new Uint8Array(await file.arrayBuffer());
+            const embedded = await extractEmbeddedJpegFromRaw(uint8);
+            if (embedded) return embedded;
+
+            const { default: LibRaw } = await import('https://cdn.jsdelivr.net/npm/libraw-wasm/+esm');
+            const raw = new LibRaw();
+            try {
+                await raw.open(uint8);
+                const decoded = await raw.imageData();
+                const width = decoded.width;
+                const height = decoded.height;
+                const pixels = decoded.data || decoded;
+                if (!width || !height || !pixels) {
+                    throw new Error('RAW decoder returned empty image');
+                }
+                const rgba = new Uint8ClampedArray(width * height * 4);
+                if (pixels.length >= width * height * 4) {
+                    rgba.set(pixels.subarray(0, width * height * 4));
+                } else {
+                    for (let i = 0, j = 0; i < pixels.length && j < rgba.length; i += 3, j += 4) {
+                        rgba[j] = pixels[i];
+                        rgba[j + 1] = pixels[i + 1];
+                        rgba[j + 2] = pixels[i + 2];
+                        rgba[j + 3] = 255;
+                    }
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                canvas.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+                return await new Promise((resolve, reject) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = () => reject(new Error('Failed to load decoded RAW image'));
+                    img.src = dataUrl;
+                });
+            } finally {
+                if (typeof raw.close === 'function') raw.close();
+            }
+        }
+
+        function startImageMorph(img) {
+            const token = ++activeUploadToken;
+            if (autoTransitionTimer) {
+                clearTimeout(autoTransitionTimer);
+                autoTransitionTimer = null;
+            }
+            lastLoadedImg = img;
+            lastAIDepthMap = null;
+            imageMode = 'original';
+            pendingAutoTransitionTo3D = true;
+            originalMorphDone = false;
+
+            // Show flat Original first, then transition to 2.5D by shifting particle heights once AI depth is ready
+            buildImageFromElement(img, false, false);
+            morphTo('image', 1600, () => {
+                if (token !== activeUploadToken) return;
+                autoTransitionTimer = setTimeout(() => {
+                    autoTransitionTimer = null;
+                    if (token !== activeUploadToken) return;
+                    originalMorphDone = true;
+                    if (pendingAutoTransitionTo3D && lastAIDepthMap && currentShape === 'image') {
+                        triggerHeightShiftTo25D(token);
+                    }
+                }, 350);
+            });
+
+            runAIDepthForCurrentImage(token);
+        }
+
+        async function processImage(file) {
+            const decodeSeq = ++activeDecodeSeq;
+            const name = file.name || '';
+            const type = (file.type || '').toLowerCase();
+            const isJif = /\.(jif|jfif)$/i.test(name);
+            const isSvg = /\.svg$/i.test(name) || type === 'image/svg+xml';
+            const isHeic = /\.(heic|heif)$/i.test(name) || type === 'image/heic' || type === 'image/heif';
+            const isRaw = /\.raw$/i.test(name);
+
+            const uploadBtn = document.getElementById('btn-upload');
+            if ((isHeic || isRaw) && uploadBtn) {
+                uploadBtn.textContent = 'Decoding...';
+            }
+
+            try {
+                let img;
+                if (isSvg) {
+                    img = await loadSvgFile(file);
+                } else if (isHeic) {
+                    img = await decodeHeicFile(file);
+                } else if (isRaw) {
+                    img = await decodeRawFile(file);
+                } else {
+                    const sourceBlob = (!file.type || !file.type.startsWith('image/')) && isJif
+                        ? new Blob([file], { type: 'image/jpeg' })
+                        : file;
+                    img = await loadImageFromBlob(sourceBlob);
+                }
+                if (decodeSeq !== activeDecodeSeq) return;
+                startImageMorph(img);
+            } catch (err) {
+                console.error('Failed to decode uploaded image:', err);
+            } finally {
+                if (decodeSeq === activeDecodeSeq && uploadBtn) {
+                    uploadBtn.textContent = 'Upload';
+                }
+            }
         }
 
         function sampleBilinearDepth(map, u, v) {
