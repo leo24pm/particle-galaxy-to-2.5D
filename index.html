@@ -819,7 +819,8 @@
                     uCrisp: { value: 0.0 },
                     uGridSpacing: { value: 0.1 },
                     uDotCoverage: { value: 1.35 },
-                    uAlphaScale: { value: 1.0 },
+                    uGalaxySizeScale: { value: 1.0 },
+                    uAlphaScale: { value: 0.75 },
                     uPixelRatio: { value: renderer.getPixelRatio() },
                     uViewportHeight: { value: window.innerHeight },
                     uTime: { value: 0.0 }
@@ -835,6 +836,7 @@
                     uniform float uCrisp;
                     uniform float uGridSpacing;
                     uniform float uDotCoverage;
+                    uniform float uGalaxySizeScale;
                     uniform float uPixelRatio;
                     uniform float uViewportHeight;
                     uniform float uTime;
@@ -891,7 +893,9 @@
                         vSparkle = dimFactor;
 
                         float dist = max(-mvPosition.z, 0.1);
-                        float galaxySize = (13.0 * aScale) * (15.0 / dist) * (0.75 * uPixelRatio);
+                        float rawGalaxySize = (13.0 * aScale) * (15.0 / dist) * (0.75 * uPixelRatio) * uGalaxySizeScale;
+                        float galaxySize = max(rawGalaxySize, 1.0 * uPixelRatio);
+                        float galaxyRatio = min(1.0, rawGalaxySize / galaxySize);
 
                         // Constructed Image & Face: galaxy-style varied star sizes scaled to grid & camera distance
                         float pxPerUnit = (uViewportHeight * uPixelRatio) / (1.53465 * dist);
@@ -899,8 +903,8 @@
                         float rawStarSize = uGridSpacing * pxPerUnit * uDotCoverage * starVar;
                         float starSize = max(rawStarSize, 1.4 * uPixelRatio);
                         float sizeRatio = min(1.0, rawStarSize / starSize);
-                        // Conserve additive brightness when sub-pixel stars clamp to min point size (4M..18M & zoom)
-                        vParticleAlpha *= mix(1.0, sizeRatio * sizeRatio, uCrisp);
+                        // Conserve additive brightness when sub-pixel stars clamp to min point size (400K..18M & zoom)
+                        vParticleAlpha *= mix(galaxyRatio * galaxyRatio, sizeRatio * sizeRatio, uCrisp);
 
                         gl_PointSize = mix(galaxySize, starSize, uCrisp);
                     }
@@ -1920,6 +1924,7 @@
 
         function getShapeRenderState(shape) {
             const count = Math.max(1, config.particleCount);
+            const galaxyScale = Math.sqrt(BASE_PARTICLES / count);
             if (shape === 'face') {
                 return {
                     positions: positionsFace,
@@ -1927,6 +1932,7 @@
                     crisp: 1.0,
                     spacing: 0.13,
                     coverage: 2.45,
+                    galaxyScale: galaxyScale,
                     alpha: Math.min(1.0, 0.36 * (1200000 / count))
                 };
             } else if (shape === 'image' && imageLoaded) {
@@ -1936,6 +1942,7 @@
                     crisp: 1.0,
                     spacing: getImageSpacingForCount(count),
                     coverage: 3.40,
+                    galaxyScale: galaxyScale,
                     // Area-conserving vertex shader keeps 400K..18M identical at ~3M-equivalent brightness
                     alpha: 0.42
                 };
@@ -1946,8 +1953,9 @@
                 crisp: 0.0,
                 spacing: 0.1,
                 coverage: 1.35,
-                // Inverse-linear scaling keeps total additive galaxy brightness constant across 400K..18M
-                alpha: Math.min(1.0, Math.max(0.02, 720000 / count))
+                galaxyScale: galaxyScale,
+                // Star diameter scales by sqrt(400K/count) so every density keeps crisp individual 400K-style stars & uniform brightness
+                alpha: 0.75
             };
         }
 
@@ -2008,6 +2016,7 @@
             bakeCurrentGeometryState(prevCount);
 
             const prevSpacing = material.uniforms.uGridSpacing.value;
+            const prevGalaxyScale = material.uniforms.uGalaxySizeScale.value;
             const prevAlpha = material.uniforms.uAlphaScale.value;
 
             let imagePoolRebuilt = false;
@@ -2098,14 +2107,15 @@
                 geometry.setDrawRange(0, newCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing, alpha: prevAlpha };
+                const animData = { morph: 0, spacing: prevSpacing, galaxyScale: prevGalaxyScale, alpha: prevAlpha };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
+                        .to({ morph: 1, spacing: targetState.spacing, galaxyScale: targetState.galaxyScale, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.Out)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
+                            material.uniforms.uGalaxySizeScale.value = animData.galaxyScale;
                             material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .start();
@@ -2137,14 +2147,15 @@
                 uploadRange(targetAlphaAttr, prevCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing, alpha: prevAlpha };
+                const animData = { morph: 0, spacing: prevSpacing, galaxyScale: prevGalaxyScale, alpha: prevAlpha };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
+                        .to({ morph: 1, spacing: targetState.spacing, galaxyScale: targetState.galaxyScale, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.InOut)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
+                            material.uniforms.uGalaxySizeScale.value = animData.galaxyScale;
                             material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .onComplete(() => {
@@ -2247,6 +2258,7 @@
                 crisp: material.uniforms.uCrisp.value,
                 spacing: material.uniforms.uGridSpacing.value,
                 coverage: material.uniforms.uDotCoverage.value,
+                galaxyScale: material.uniforms.uGalaxySizeScale.value,
                 alpha: material.uniforms.uAlphaScale.value
             };
             material.uniforms.uMorph.value = 0;
@@ -2258,6 +2270,7 @@
                         crisp: targetState.crisp,
                         spacing: targetState.spacing,
                         coverage: targetState.coverage,
+                        galaxyScale: targetState.galaxyScale,
                         alpha: targetState.alpha
                     }, durationMs || 1800)
                     .easing(TWEEN.Easing.Cubic.InOut)
@@ -2266,6 +2279,7 @@
                         material.uniforms.uCrisp.value = animData.crisp;
                         material.uniforms.uGridSpacing.value = animData.spacing;
                         material.uniforms.uDotCoverage.value = animData.coverage;
+                        material.uniforms.uGalaxySizeScale.value = animData.galaxyScale;
                         material.uniforms.uAlphaScale.value = animData.alpha;
                     })
                     .onComplete(() => {
