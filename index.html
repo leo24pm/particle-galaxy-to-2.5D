@@ -254,7 +254,7 @@
 
     <div class="button-container">
         <div style="color: rgba(255,255,255,0.7); margin-bottom: 5px; font-size: 0.8rem;">Upload or Drag & Drop an image to morph!</div>
-        <input type="file" id="image-upload" accept="image/*" style="display:none">
+        <input type="file" id="image-upload" accept="image/*,.jif,.jfif" style="display:none">
         <div class="btn-group">
             <div class="count-group">
                 <button class="count-btn active" data-count="400000" onclick="setParticleCount(400000)">400,000</button>
@@ -897,12 +897,18 @@
             fileInput.addEventListener('change', (e) => {
                 if (e.target.files && e.target.files.length > 0) {
                     const file = e.target.files[0];
-                    if (file.type.match('image.*') || !file.type) {
+                    if (isSupportedImageFile(file) || !file.type) {
                         processImage(file);
                     }
                     e.target.value = '';
                 }
             });
+        }
+
+        function isSupportedImageFile(file) {
+            if (!file) return false;
+            if (file.type && file.type.startsWith('image/')) return true;
+            return /\.(jif|jfif|jpe?g|png|gif|webp|bmp|avif|svg)$/i.test(file.name || '');
         }
 
         function handleDrop(e) {
@@ -911,7 +917,7 @@
 
             if (files.length > 0) {
                 const file = files[0];
-                if (file.type.match('image.*')) {
+                if (isSupportedImageFile(file)) {
                     processImage(file);
                 }
             }
@@ -928,6 +934,10 @@
         }
 
         function processImage(file) {
+            const isJif = /\.(jif|jfif)$/i.test(file.name || '');
+            const sourceBlob = (!file.type || !file.type.startsWith('image/')) && isJif
+                ? new Blob([file], { type: 'image/jpeg' })
+                : file;
             const reader = new FileReader();
             reader.onload = (event) => {
                 const img = new Image();
@@ -961,7 +971,7 @@
                 };
                 img.src = event.target.result;
             };
-            reader.readAsDataURL(file);
+            reader.readAsDataURL(sourceBlob);
         }
 
         function sampleBilinearDepth(map, u, v) {
