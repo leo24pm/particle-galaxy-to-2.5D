@@ -1904,7 +1904,14 @@
             }
         }
 
+        function getHighDensityBrightnessScale(count, shape) {
+            if (count <= 1200000) return 1.0;
+            const ratio = 1200000 / count;
+            return shape === 'image' ? Math.pow(ratio, 0.72) : Math.pow(ratio, 0.85);
+        }
+
         function getShapeRenderState(shape) {
+            const densityScale = getHighDensityBrightnessScale(config.particleCount, shape);
             if (shape === 'face') {
                 return {
                     positions: positionsFace,
@@ -1912,7 +1919,7 @@
                     crisp: 1.0,
                     spacing: 0.13,
                     coverage: 2.45,
-                    alpha: 0.36
+                    alpha: Math.max(0.035, 0.36 * densityScale)
                 };
             } else if (shape === 'image' && imageLoaded) {
                 return {
@@ -1921,7 +1928,7 @@
                     crisp: 1.0,
                     spacing: getImageSpacingForCount(config.particleCount),
                     coverage: 3.40,
-                    alpha: 0.32
+                    alpha: Math.max(0.035, 0.32 * densityScale)
                 };
             }
             return {
@@ -1930,7 +1937,7 @@
                 crisp: 0.0,
                 spacing: 0.1,
                 coverage: 1.35,
-                alpha: 0.75
+                alpha: Math.max(0.05, 0.75 * densityScale)
             };
         }
 
@@ -1991,6 +1998,7 @@
             bakeCurrentGeometryState(prevCount);
 
             const prevSpacing = material.uniforms.uGridSpacing.value;
+            const prevAlpha = material.uniforms.uAlphaScale.value;
 
             try {
                 if (newCount > allocatedCapacity) {
@@ -2070,14 +2078,15 @@
                 geometry.setDrawRange(0, newCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing };
+                const animData = { morph: 0, spacing: prevSpacing, alpha: prevAlpha };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing }, 1000)
+                        .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.Out)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
+                            material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .start();
                 });
@@ -2108,14 +2117,15 @@
                 uploadRange(targetAlphaAttr, prevCount);
                 material.uniforms.uMorph.value = 0;
 
-                const animData = { morph: 0, spacing: prevSpacing };
+                const animData = { morph: 0, spacing: prevSpacing, alpha: prevAlpha };
                 requestAnimationFrame(() => {
                     new TWEEN.Tween(animData)
-                        .to({ morph: 1, spacing: targetState.spacing }, 1000)
+                        .to({ morph: 1, spacing: targetState.spacing, alpha: targetState.alpha }, 1000)
                         .easing(TWEEN.Easing.Cubic.InOut)
                         .onUpdate(() => {
                             material.uniforms.uMorph.value = animData.morph;
                             material.uniforms.uGridSpacing.value = animData.spacing;
+                            material.uniforms.uAlphaScale.value = animData.alpha;
                         })
                         .onComplete(() => {
                             // Extra stars are already at alpha 0.0 -> clamping drawRange is 100% invisible!
