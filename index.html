@@ -233,11 +233,18 @@
             stroke-linecap: round;
             stroke-linejoin: round;
         }
+        .upload-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
         #upload-hint {
-            position: fixed;
-            bottom: 8px;
-            right: 110px;
-            z-index: 20;
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            white-space: nowrap;
             color: rgba(255, 255, 255, 0.7);
             font-size: 0.78rem;
             line-height: 16px;
@@ -338,7 +345,10 @@
                 <button class="count-btn" data-count="11000000" onclick="setParticleCount(11000000)">11M!</button>
                 <button class="count-btn" data-count="18000000" onclick="setParticleCount(18000000)">18M!</button>
             </div>
-            <button id="btn-upload" onclick="document.getElementById('image-upload').click()">Upload</button>
+            <span class="upload-wrap">
+                <button id="btn-upload" onclick="document.getElementById('image-upload').click()">Upload</button>
+                <span id="upload-hint">Upload or Drag &amp; Drop an image</span>
+            </span>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" style="display:none">2.5D</button>
             <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
@@ -348,8 +358,6 @@
     <div class="spin-control">
         <button id="btn-spin-toggle" onclick="toggleSpin()">❚❚ Pause</button>
     </div>
-
-    <div id="upload-hint">Upload or Drag &amp; Drop an image</div>
 
     <button id="btn-hide-ui" onclick="toggleHideUI()" title="Hide UI" aria-label="Hide UI">
         <svg viewBox="0 0 24 24">
