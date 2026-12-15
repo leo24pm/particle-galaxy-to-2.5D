@@ -401,12 +401,12 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
 </head>
 <body>
-    <!-- Optical convex-lens light-bending filter for liquid glass buttons -->
+    <!-- Optical organic liquid-glass light-bending filter for buttons -->
     <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
         <defs>
-            <filter id="liquid-glass" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+            <filter id="liquid-glass" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
                 <feImage id="liquid-glass-map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="lensMap" />
-                <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="26" xChannelSelector="R" yChannelSelector="G" />
+                <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="16" xChannelSelector="R" yChannelSelector="G" />
             </filter>
         </defs>
     </svg>
@@ -3131,20 +3131,17 @@
                 const ny = (y / (h - 1)) * 2 - 1;
                 for (let x = 0; x < w; x++) {
                     const nx = (x / (w - 1)) * 2 - 1;
-                    // True outward-sampling convex bezel refraction: flat clear center, stars bend & wrap tightly along the curved rim (zero mirroring)
-                    const edge = Math.min(1, Math.pow(Math.abs(nx), 4) + Math.pow(Math.abs(ny), 4));
-                    let dx = 0, dy = 0;
-                    if (edge > 0.42) {
-                        const t = (edge - 0.42) / 0.58;
-                        const bevel = Math.pow(t, 1.6);
-                        const len = Math.hypot(nx, ny) || 1;
-                        dx = (nx / len) * bevel;
-                        dy = (ny / len) * bevel;
-                    }
+                    // Asymmetric organic liquid-glass wave field: bends round stars into curved bean / lava-lamp shapes with zero symmetry
+                    const dx =
+                        0.55 * Math.sin(ny * 3.1 + nx * 1.4 + 0.7) +
+                        0.35 * Math.cos(nx * 2.7 - ny * 2.2 + 1.9);
+                    const dy =
+                        0.55 * Math.cos(nx * 2.9 + ny * 1.7 + 2.3) +
+                        0.35 * Math.sin(ny * 3.4 - nx * 1.9 + 0.4);
 
                     const i = (y * w + x) * 4;
-                    d[i] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
-                    d[i + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
+                    d[i] = Math.max(0, Math.min(255, Math.round(128 + dx * 120)));
+                    d[i + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 120)));
                     d[i + 2] = 128;
                     d[i + 3] = 255;
                 }
