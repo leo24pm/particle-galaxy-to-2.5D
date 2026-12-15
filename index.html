@@ -3011,14 +3011,14 @@
 
             if (!isDragging && !isSpinPaused) {
                 if (currentShape === 'galaxy') {
-                    points.rotation.y += 0.00014 * dt60;
+                    points.rotation.y += 0.00007 * dt60;
                 }
                 // Preserve user's viewing angle with smooth inertia (never snap/reset)
                 points.rotation.y += rotationSpeed.x * dt60;
                 points.rotation.x += rotationSpeed.y * dt60;
             }
 
-            const damping = Math.pow(0.92, dt60);
+            const damping = Math.pow(0.90, dt60);
             rotationSpeed.x *= damping;
             rotationSpeed.y *= damping;
 
@@ -3063,9 +3063,9 @@
                 camera.position.x -= deltaMove.x * worldPerPixel;
                 camera.position.y += deltaMove.y * worldPerPixel;
             } else if (isDragging) {
-                points.rotation.y += deltaMove.x * 0.005;
-                points.rotation.x += deltaMove.y * 0.005;
-                rotationSpeed = { x: deltaMove.x * 0.001, y: deltaMove.y * 0.001 };
+                points.rotation.y += deltaMove.x * 0.0035;
+                points.rotation.x += deltaMove.y * 0.0035;
+                rotationSpeed = { x: deltaMove.x * 0.0005, y: deltaMove.y * 0.0005 };
             }
             previousMousePosition = { x: event.clientX, y: event.clientY };
         }
@@ -3104,9 +3104,9 @@
             if (!isDragging || event.touches.length !== 1) return;
             event.preventDefault();
             const deltaMove = { x: event.touches[0].clientX - previousMousePosition.x, y: event.touches[0].clientY - previousMousePosition.y };
-            points.rotation.y += deltaMove.x * 0.005;
-            points.rotation.x += deltaMove.y * 0.005;
-            rotationSpeed = { x: deltaMove.x * 0.0012, y: deltaMove.y * 0.0012 };
+            points.rotation.y += deltaMove.x * 0.0035;
+            points.rotation.x += deltaMove.y * 0.0035;
+            rotationSpeed = { x: deltaMove.x * 0.0006, y: deltaMove.y * 0.0006 };
             previousMousePosition = { x: event.touches[0].clientX, y: event.touches[0].clientY };
         }
         function onTouchEnd(event) {
