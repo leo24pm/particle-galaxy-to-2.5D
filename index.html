@@ -406,7 +406,7 @@
         <defs>
             <filter id="liquid-glass" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
                 <feImage id="liquid-glass-map" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="lensMap" />
-                <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="18" xChannelSelector="R" yChannelSelector="G" />
+                <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="26" xChannelSelector="R" yChannelSelector="G" />
             </filter>
         </defs>
     </svg>
@@ -3131,15 +3131,15 @@
                 const ny = (y / (h - 1)) * 2 - 1;
                 for (let x = 0; x < w; x++) {
                     const nx = (x / (w - 1)) * 2 - 1;
-                    // True iOS Liquid Glass profile: crystal-clear flat center, sharp refractive light bending along the outer curved bezel rim
+                    // True outward-sampling convex bezel refraction: flat clear center, stars bend & wrap tightly along the curved rim (zero mirroring)
                     const edge = Math.min(1, Math.pow(Math.abs(nx), 4) + Math.pow(Math.abs(ny), 4));
                     let dx = 0, dy = 0;
-                    if (edge > 0.45) {
-                        const t = (edge - 0.45) / 0.55;
-                        const bevel = Math.pow(t, 1.8);
+                    if (edge > 0.42) {
+                        const t = (edge - 0.42) / 0.58;
+                        const bevel = Math.pow(t, 1.6);
                         const len = Math.hypot(nx, ny) || 1;
-                        dx = -(nx / len) * bevel;
-                        dy = -(ny / len) * bevel;
+                        dx = (nx / len) * bevel;
+                        dy = (ny / len) * bevel;
                     }
 
                     const i = (y * w + x) * 4;
