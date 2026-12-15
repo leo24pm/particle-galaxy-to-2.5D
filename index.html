@@ -819,7 +819,7 @@
                     uCrisp: { value: 0.0 },
                     uGridSpacing: { value: 0.1 },
                     uDotCoverage: { value: 1.35 },
-                    uAlphaScale: { value: 0.75 },
+                    uAlphaScale: { value: 1.0 },
                     uPixelRatio: { value: renderer.getPixelRatio() },
                     uViewportHeight: { value: window.innerHeight },
                     uTime: { value: 0.0 }
@@ -896,7 +896,11 @@
                         // Constructed Image & Face: galaxy-style varied star sizes scaled to grid & camera distance
                         float pxPerUnit = (uViewportHeight * uPixelRatio) / (1.53465 * dist);
                         float starVar = 0.55 + 1.15 * pow(aScale, 1.35);
-                        float starSize = max(uGridSpacing * pxPerUnit * uDotCoverage * starVar, 1.4 * uPixelRatio);
+                        float rawStarSize = uGridSpacing * pxPerUnit * uDotCoverage * starVar;
+                        float starSize = max(rawStarSize, 1.4 * uPixelRatio);
+                        float sizeRatio = min(1.0, rawStarSize / starSize);
+                        // Conserve additive brightness when sub-pixel stars clamp to min point size (4M..18M & zoom)
+                        vParticleAlpha *= mix(1.0, sizeRatio * sizeRatio, uCrisp);
 
                         gl_PointSize = mix(galaxySize, starSize, uCrisp);
                     }
@@ -1904,14 +1908,8 @@
             }
         }
 
-        function getHighDensityBrightnessScale(count, shape) {
-            if (count <= 1200000) return 1.0;
-            const ratio = 1200000 / count;
-            return shape === 'image' ? Math.pow(ratio, 0.72) : Math.pow(ratio, 0.85);
-        }
-
         function getShapeRenderState(shape) {
-            const densityScale = getHighDensityBrightnessScale(config.particleCount, shape);
+            const count = Math.max(1, config.particleCount);
             if (shape === 'face') {
                 return {
                     positions: positionsFace,
@@ -1919,16 +1917,17 @@
                     crisp: 1.0,
                     spacing: 0.13,
                     coverage: 2.45,
-                    alpha: Math.max(0.035, 0.36 * densityScale)
+                    alpha: Math.min(1.0, 0.36 * (1200000 / count))
                 };
             } else if (shape === 'image' && imageLoaded) {
                 return {
                     positions: positionsImage,
                     colors: colorsImage,
                     crisp: 1.0,
-                    spacing: getImageSpacingForCount(config.particleCount),
+                    spacing: getImageSpacingForCount(count),
                     coverage: 3.40,
-                    alpha: Math.max(0.035, 0.32 * densityScale)
+                    // Area-conserving vertex shader keeps 400K..18M identical at ~3M-equivalent brightness
+                    alpha: 0.42
                 };
             }
             return {
@@ -1937,7 +1936,8 @@
                 crisp: 0.0,
                 spacing: 0.1,
                 coverage: 1.35,
-                alpha: Math.max(0.05, 0.75 * densityScale)
+                // Inverse-linear scaling keeps total additive galaxy brightness constant across 400K..18M
+                alpha: Math.min(1.0, Math.max(0.02, 720000 / count))
             };
         }
 
