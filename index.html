@@ -309,11 +309,29 @@
             stroke-linecap: round;
             stroke-linejoin: round;
         }
-        .upload-wrap {
+        .upload-wrap,
+        .orig-wrap {
             position: relative;
             display: inline-flex;
             align-items: center;
             justify-content: center;
+        }
+        #orig-hold-hint {
+            position: absolute;
+            bottom: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            white-space: nowrap;
+            color: rgba(255, 225, 190, 0.92);
+            font-size: 0.72rem;
+            line-height: 14px;
+            text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.15s ease;
+        }
+        #orig-hold-hint.show {
+            opacity: 1;
         }
         #upload-hint {
             position: absolute;
@@ -427,7 +445,10 @@
             </span>
             <button onclick="morphTo('galaxy')">Galaxy</button>
             <button onclick="setImageMode('3d')" id="btn-mode-3d" style="display:none">2.5D</button>
-            <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
+            <span class="orig-wrap">
+                <span id="orig-hold-hint"></span>
+                <button onclick="setImageMode('original')" id="btn-mode-original" style="display:none">Original</button>
+            </span>
             <button onclick="toggleRemoveBG()" id="btn-remove-bg" style="display:none" title="Remove Background" aria-label="Remove Background">
                 <svg viewBox="0 0 28 18">
                     <text x="14" y="13" text-anchor="middle" font-size="11.5" font-weight="600" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif">BG</text>
@@ -2093,24 +2114,17 @@
 
         window.setImageMode = function(mode) {
             if (!lastLoadedImg) return;
-            const wasImage = currentShape === 'image';
-
-            if (mode === 'original') {
-                // Unapply Depth Anything and clear its cached depth map so user has pure flat photo (e.g. to remove BG first)
-                resetAIDepthState();
-                imageMode = 'original';
-                updateImageModeButtons();
-                buildImageFromElement(lastLoadedImg, false, wasImage);
-                morphTo('image', wasImage ? 1200 : 1800);
+            if (mode === 'original' && suppressOrigClick) {
+                suppressOrigClick = false;
                 return;
             }
-
             pendingAutoTransitionTo3D = false;
             if (autoTransitionTimer) {
                 clearTimeout(autoTransitionTimer);
                 autoTransitionTimer = null;
             }
             imageMode = mode;
+            const wasImage = currentShape === 'image';
             updateImageModeButtons();
 
             if (mode === '3d' && !lastAIDepthMap) {
@@ -2126,6 +2140,71 @@
                 morphTo('image', wasImage ? 1200 : 1800);
             }
         };
+
+        let origHoldInterval = null;
+        let origHoldDoneTimer = null;
+        let origHintHideTimer = null;
+        let suppressOrigClick = false;
+
+        (function setupOriginalHoldToClearDepth() {
+            const btnOrig = document.getElementById('btn-mode-original');
+            const hint = document.getElementById('orig-hold-hint');
+            if (!btnOrig || !hint) return;
+
+            const cancelHold = () => {
+                if (origHoldInterval) {
+                    clearInterval(origHoldInterval);
+                    origHoldInterval = null;
+                }
+                if (origHoldDoneTimer) {
+                    clearTimeout(origHoldDoneTimer);
+                    origHoldDoneTimer = null;
+                }
+                if (!origHintHideTimer) {
+                    hint.classList.remove('show');
+                }
+            };
+
+            btnOrig.addEventListener('pointerdown', (e) => {
+                if (e.button && e.button !== 0) return;
+                if (!lastLoadedImg || (!lastAIDepthMap && !aiDepthLoading)) return;
+                cancelHold();
+                if (origHintHideTimer) {
+                    clearTimeout(origHintHideTimer);
+                    origHintHideTimer = null;
+                }
+                const startMs = performance.now();
+                origHoldInterval = setInterval(() => {
+                    const elapsed = (performance.now() - startMs) / 1000;
+                    if (elapsed < 0.18) return;
+                    const rem = Math.max(1, Math.ceil(3 - elapsed));
+                    hint.textContent = `Deleting 2.5D cache in ${rem}`;
+                    hint.classList.add('show');
+                }, 80);
+
+                origHoldDoneTimer = setTimeout(() => {
+                    cancelHold();
+                    suppressOrigClick = true;
+                    resetAIDepthState();
+                    imageMode = 'original';
+                    const wasImage = currentShape === 'image';
+                    updateImageModeButtons();
+                    buildImageFromElement(lastLoadedImg, false, wasImage);
+                    morphTo('image', wasImage ? 1200 : 1800);
+
+                    hint.textContent = '2.5D cache deleted';
+                    hint.classList.add('show');
+                    origHintHideTimer = setTimeout(() => {
+                        origHintHideTimer = null;
+                        hint.classList.remove('show');
+                    }, 1200);
+                }, 3000);
+            });
+
+            ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => {
+                btnOrig.addEventListener(ev, cancelHold);
+            });
+        })();
 
         function getImageSpacingForCount(count) {
             return imageGridSpacing * Math.sqrt(Math.max(masterImageCapacity, allocatedCapacity) / Math.max(1, count));
